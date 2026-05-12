@@ -1,5 +1,6 @@
 # Despliegue estático a GitHub Pages (Blazor WebAssembly)
-# Requiere: Repositorio → Settings → Pages → Build: GitHub Actions
+# Una vez por repositorio: GitHub → Settings → Pages → Build and deployment → Source: "GitHub Actions"
+# (Si sigue en "Deploy from a branch", el despliegue por Actions fallará hasta cambiarlo.)
 name: Deploy static content to Pages
 
 env:
@@ -47,13 +48,11 @@ jobs:
           html_path: ${{ env.PUBLISH_DIR }}/index.html
           base_href: /WebAPI/
 
-      - name: Setup Pages
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
-
       - name: Upload artifact
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         with:
           path: ${{ env.PUBLISH_DIR }}
+          include-hidden-files: true
 
       - name: Deploy to GitHub Pages
         id: deployment
