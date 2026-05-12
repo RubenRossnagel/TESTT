@@ -1,0 +1,20 @@
+## Build
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+## Visual Studio / VS Code
+.vs/
+*.user
+*.userosscache
+*.suo
+*.cache
+
+## NuGet
+*.nupkg
+**/packages/
+
+## OS
+.DS_Store
+Thumbs.db

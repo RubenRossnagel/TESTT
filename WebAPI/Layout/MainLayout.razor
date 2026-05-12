@@ -1,0 +1,78 @@
+﻿@inherits LayoutComponentBase
+@inject IAuthSessionStore SessionStore
+@inject IActivityLog ActivityLog
+@inject NavigationManager Nav
+
+<div class="d-flex flex-column min-vh-100">
+    <header class="border-bottom bg-light">
+        <nav class="container py-2 navbar navbar-expand-sm navbar-light">
+            <a class="navbar-brand fw-semibold" href="">DRR WebAPI</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
+                aria-controls="mainNav" aria-expanded="false" aria-label="Alternar navegación">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="mainNav">
+                <ul class="navbar-nav ms-auto gap-sm-2 align-items-sm-center">
+                    <li class="nav-item">
+                        <NavLink class="nav-link" href="" Match="NavLinkMatch.All">Inicio</NavLink>
+                    </li>
+                    <li class="nav-item">
+                        <NavLink class="nav-link" href="login">Login API</NavLink>
+                    </li>
+                    <li class="nav-item">
+                        <NavLink class="nav-link" href="actividad">Registro de actividad</NavLink>
+                    </li>
+                    <li class="nav-item dropdown">
+                        <button type="button" class="btn btn-link nav-link dropdown-toggle py-2 px-2 text-start text-sm-end"
+                                data-bs-toggle="dropdown" aria-expanded="false">Sesión</button>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                            <li>
+                                <button type="button" class="dropdown-item" @onclick="LogoutUserAsync">
+                                    Cerrar sesión usuario API
+                                </button>
+                            </li>
+                            <li>
+                                <button type="button" class="dropdown-item" @onclick="LogoutDeveloperAsync">
+                                    Cerrar sesión desarrollador (y usuario)
+                                </button>
+                            </li>
+                            <li><hr class="dropdown-divider" /></li>
+                            <li>
+                                <button type="button" class="dropdown-item text-danger" @onclick="LogoutAllAsync">
+                                    Cerrar toda la sesión
+                                </button>
+                            </li>
+                        </ul>
+                    </li>
+                </ul>
+            </div>
+        </nav>
+    </header>
+    <main class="container py-4 flex-grow-1">
+        @Body
+    </main>
+</div>
+
+@code {
+    /// <summary>Recarga la app para que Login vuelva a leer cookies (estado limpio).</summary>
+    private async Task LogoutUserAsync()
+    {
+        await SessionStore.ClearUserSessionAsync();
+        await ActivityLog.LogInfoAsync("UI.Sesion", "Sesión de usuario API cerrada (cookies)", null);
+        Nav.NavigateTo("/login", forceLoad: true);
+    }
+
+    private async Task LogoutDeveloperAsync()
+    {
+        await SessionStore.ClearDeveloperSessionAsync();
+        await ActivityLog.LogInfoAsync("UI.Sesion", "Sesión de desarrollador cerrada (cookies)", null);
+        Nav.NavigateTo("/login", forceLoad: true);
+    }
+
+    private async Task LogoutAllAsync()
+    {
+        await SessionStore.ClearAllAsync();
+        await ActivityLog.LogInfoAsync("UI.Sesion", "Toda la sesión cerrada (cookies)", null);
+        Nav.NavigateTo("/login", forceLoad: true);
+    }
+}

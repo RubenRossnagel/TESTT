@@ -1,0 +1,79 @@
+@page "/actividad"
+@inject IActivityLog ActivityLog
+
+<PageTitle>Registro de actividad</PageTitle>
+
+<h1 class="h3 mb-3">Registro de actividad</h1>
+<p class="text-muted small">
+    Bitácora de llamadas y errores (memoria + localStorage). Útil para diagnosticar CORS, HTTP y excepciones.
+</p>
+
+<div class="mb-3">
+    <button type="button" class="btn btn-outline-danger btn-sm" @onclick="ClearAsync" disabled="@_clearing">Limpiar registro</button>
+    <a class="btn btn-outline-secondary btn-sm ms-2" href="login">Volver al login</a>
+</div>
+
+@if (_entries.Count == 0)
+{
+    <p class="text-muted">No hay entradas todavía.</p>
+}
+else
+{
+    <div class="list-group shadow-sm">
+        @foreach (var e in _entries)
+        {
+            <div class="list-group-item list-group-item-action flex-column align-items-start">
+                <div class="d-flex w-100 justify-content-between">
+                    <small class="text-muted">@e.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</small>
+                    <span class="badge @BadgeClass(e.Level)">@e.Level</span>
+                </div>
+                <p class="mb-1 fw-semibold">@e.Category</p>
+                <p class="mb-1 small">@e.Message</p>
+                @if (!string.IsNullOrEmpty(e.Detail))
+                {
+                    <details class="small mt-2">
+                        <summary>Detalle técnico</summary>
+                        <pre class="mt-2 mb-0 small bg-light p-2 rounded text-break">@e.Detail</pre>
+                    </details>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<ActivityLogEntry> _entries = [];
+    private bool _clearing;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ActivityLog.EnsureInitializedAsync();
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        _entries = ActivityLog.GetEntriesNewestFirst().ToList();
+    }
+
+    private async Task ClearAsync()
+    {
+        _clearing = true;
+        try
+        {
+            await ActivityLog.ClearAsync();
+            Refresh();
+        }
+        finally
+        {
+            _clearing = false;
+        }
+    }
+
+    private static string BadgeClass(string level) => level switch
+    {
+        "Error" => "text-bg-danger",
+        "Warning" => "text-bg-warning",
+        _ => "text-bg-secondary"
+    };
+}

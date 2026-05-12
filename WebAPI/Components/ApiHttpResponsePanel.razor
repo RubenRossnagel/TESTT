@@ -1,0 +1,67 @@
+@inject IJSRuntime Js
+@inject IActivityLog ActivityLog
+
+@if (Result != null)
+{
+    @if (Result.HttpStatus is int hs)
+    {
+        <p class="mb-1"><strong>Estado:</strong> HTTP @hs @(Result.ResponseReasonPhrase ?? "")</p>
+        <p class="mb-2"><strong>Content-Type:</strong> @(Result.ResponseContentType ?? "—")</p>
+    }
+    else
+    {
+        <p class="mb-2 text-muted small">
+            No hubo respuesta HTTP (error de red, CORS o la petición falló antes de recibir cabeceras).
+        </p>
+        @if (!string.IsNullOrEmpty(Result.UserMessage))
+        {
+            <p class="small text-danger mb-0">@Result.UserMessage</p>
+        }
+    }
+    @if (!string.IsNullOrEmpty(Result.FullResponseBody))
+    {
+        <pre class="small mb-2 bg-white p-2 rounded border text-break" style="max-height:280px;overflow:auto">@Result.FullResponseBody</pre>
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="CopyAsync">Copiar respuesta completa</button>
+    }
+    else if (Result.HttpStatus != null)
+    {
+        <p class="mb-0 small text-muted">Cuerpo vacío.</p>
+    }
+}
+
+@code {
+    [Parameter] public AuthOperationResult? Result { get; set; }
+
+    private async Task CopyAsync()
+    {
+        if (Result == null)
+            return;
+        var text = FormatDump(Result);
+        try
+        {
+            await Js.InvokeVoidAsync("drrCopyToClipboard", text);
+            await ActivityLog.LogInfoAsync("UI.Login", "Respuesta API copiada al portapapeles", $"longitud={text.Length}");
+        }
+        catch (Exception ex)
+        {
+            await ActivityLog.LogErrorAsync("UI.Login", ex, "Copiar respuesta API", default);
+        }
+    }
+
+    /// <summary>Incluye estado, tipo y cuerpo íntegro para pegar en tickets o Postman.</summary>
+    private static string FormatDump(AuthOperationResult r)
+    {
+        var sb = new System.Text.StringBuilder();
+        if (r.HttpStatus is int code)
+        {
+            sb.Append("HTTP ").Append(code);
+            if (!string.IsNullOrEmpty(r.ResponseReasonPhrase))
+                sb.Append(' ').Append(r.ResponseReasonPhrase);
+            sb.AppendLine();
+        }
+        sb.Append("Content-Type: ").Append(r.ResponseContentType ?? "(desconocido)").AppendLine();
+        sb.AppendLine();
+        sb.Append(r.FullResponseBody ?? "");
+        return sb.ToString();
+    }
+}
