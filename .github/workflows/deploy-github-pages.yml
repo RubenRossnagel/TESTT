@@ -5,6 +5,9 @@ name: Deploy static content to Pages
 
 env:
   PUBLISH_DIR: WebAPI/bin/Release/net10.0/publish/wwwroot
+  # Artefacto intermedio (nombre distinto de "github-pages") para evitar duplicados por reintentos
+  # de upload-pages-artifact; ver https://github.com/actions/upload-pages-artifact/issues/97
+  BUILD_ARTIFACT_NAME: blazor-wwwroot-dist
 
 on:
   push:
@@ -25,10 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -46,12 +46,33 @@ jobs:
         uses: SteveSandersonMS/ghaction-rewrite-base-href@5b54862a8831e012d4f1a8b2660894415fdde8ec # v1.1.0
         with:
           html_path: ${{ env.PUBLISH_DIR }}/index.html
-          base_href: /WebAPI/
+          # Sitio de proyecto: https://<owner>.github.io/<nombre-repo>/ — debe coincidir con el repo
+          base_href: /${{ github.event.repository.name }}/
 
-      - name: Upload artifact
+      - name: Upload build output
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.BUILD_ARTIFACT_NAME }}
+          path: ${{ env.PUBLISH_DIR }}
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build output
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ env.BUILD_ARTIFACT_NAME }}
+          path: site
+
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         with:
-          path: ${{ env.PUBLISH_DIR }}
+          path: site
           include-hidden-files: true
 
       - name: Deploy to GitHub Pages
