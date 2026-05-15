@@ -1,0 +1,63 @@
+@* Modal reutilizable (Bootstrap). Controlado por IsOpen y OnClose. *@
+@inject ActiveCompanyState CompanyState
+@implements IDisposable
+
+@if (IsOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true"
+         style="background-color: rgba(0,0,0,.45);" @onclick="OnBackdropClick">
+        <div class="modal-dialog @SizeClass @DialogExtraClass" @onclick:stopPropagation="true">
+            <div class="modal-content @ContentCssClass">
+                <div class="modal-header py-2 px-3 flex-column align-items-stretch gap-1">
+                    <div class="d-flex align-items-start w-100 gap-2">
+                        <h2 class="modal-title h6 mb-0 flex-grow-1 min-w-0">@Title</h2>
+                        <button type="button" class="btn-close flex-shrink-0 mt-0" aria-label="Cerrar" @onclick="CloseAsync"></button>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(CompanyState.DisplayName))
+                    {
+                        <p class="small mb-0 api-modal-company text-truncate" title="@CompanyState.DisplayName">
+                            <i class="bi bi-building"></i>
+                            <span class="text-muted">Empresa activa:</span>
+                            <strong>@CompanyState.DisplayName</strong>
+                        </p>
+                    }
+                </div>
+                <div class="modal-body @BodyCssClass">
+                    @ChildContent
+                </div>
+                @if (Footer is not null)
+                {
+                    <div class="modal-footer py-2 px-3">@Footer</div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string SizeClass { get; set; } = "modal-lg";
+    /// <summary>Clases extra del dialog (p. ej. sin scroll del cuerpo completo).</summary>
+    [Parameter] public string DialogExtraClass { get; set; } = "modal-dialog-scrollable";
+    [Parameter] public string ContentCssClass { get; set; } = "";
+    [Parameter] public string BodyCssClass { get; set; } = "p-2";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public bool CloseOnBackdrop { get; set; } = true;
+
+    protected override void OnInitialized() => CompanyState.Changed += OnCompanyChanged;
+
+    private void OnCompanyChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => CompanyState.Changed -= OnCompanyChanged;
+
+    private async Task CloseAsync() => await OnClose.InvokeAsync();
+
+    private async Task OnBackdropClick()
+    {
+        if (CloseOnBackdrop)
+            await CloseAsync();
+    }
+}

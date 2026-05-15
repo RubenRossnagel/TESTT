@@ -1,0 +1,301 @@
+@* Listado y ejecución de endpoints OpenAPI (uso dentro de modal o página). *@
+@inject ISwaggerCatalogService Catalog
+@inject IDrrApiClient ApiClient
+@inject IActivityLog ActivityLog
+@inject IJSRuntime Js
+@using WebAPI.Models.DrrApi
+@using WebAPI.Models.DrrApi.Swagger
+
+@if (_loading)
+{
+    <p class="small mb-0">Cargando catálogo…</p>
+}
+else if (_error is not null)
+{
+    <p class="alert alert-danger py-1 px-2 small mb-0">@_error</p>
+}
+else
+{
+    <div class="api-explorer-shell h-100">
+        <div class="row g-1 flex-grow-1 min-h-0 h-100">
+        <div class="col-md-4 d-flex flex-column min-h-0 api-explorer-sidebar">
+            <div class="d-flex gap-1 mb-1 flex-shrink-0">
+                <input class="form-control form-control-sm" @bind="_filterText" @bind:event="oninput" placeholder="Buscar…" />
+                <select class="form-select form-select-sm" style="max-width:7rem" @bind="_selectedTag">
+                    <option value="">Tag</option>
+                    @foreach (var t in _tags)
+                    {
+                        <option value="@t">@t</option>
+                    }
+                </select>
+            </div>
+            <div class="list-group list-group-flush api-op-list border rounded flex-grow-1 min-h-0">
+                @foreach (var op in FilteredOperations())
+                {
+                    <button type="button"
+                            class="list-group-item list-group-item-action py-1 px-2 @(op == _selected ? "active" : "")"
+                            @onclick="() => SelectOperationAsync(op)">
+                        <HttpMethodBadge Method="@op.Method" />
+                        <span class="ms-1 text-break">@op.Path</span>
+                    </button>
+                }
+            </div>
+            <p class="text-muted mb-0 mt-1 flex-shrink-0 api-op-count">@FilteredOperations().Count() / @_operations.Count</p>
+        </div>
+        <div class="col-md-8 d-flex flex-column min-h-0 api-explorer-detail">
+            @if (_selected is null)
+            {
+                <p class="text-muted small mb-0">Seleccione un endpoint.</p>
+            }
+            else
+            {
+                <div class="api-explorer-request flex-grow-1 min-h-0 overflow-auto pe-1">
+                <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                    <HttpMethodBadge Method="@_selected.Method" />
+                    <code class="small">@_selected.Path</code>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(_selected.Summary))
+                {
+                    <p class="small text-muted mb-1">@_selected.Summary</p>
+                }
+
+                <details class="small mb-1">
+                    <summary class="user-select-none">Bearer manual (opcional)</summary>
+                    <input class="form-control form-control-sm font-monospace mt-1" @bind="_manualBearer"
+                           placeholder="Vacío = cookies de sesión" />
+                </details>
+
+                @if (_selected.Parameters.Any(p => p.In != "path"))
+                {
+                    <div class="row g-1 mb-1">
+                        @foreach (var p in _selected.Parameters.Where(x => x.In != "path"))
+                        {
+                            <div class="col-6 col-lg-4">
+                                <label class="form-label api-label-compact mb-0" title="@p.Description">
+                                    @p.Name@(p.Required ? "*" : "")
+                                </label>
+                                <input class="form-control form-control-sm"
+                                       value="@GetParamValue(p.Name)"
+                                       @onchange="e => SetParamValue(p.Name, e.Value?.ToString())"
+                                       placeholder="" />
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (_selected.HasRequestBody)
+                {
+                    @if (_selected.RequestBodyContentTypes.Any(c => c.Contains("multipart", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        <p class="alert alert-warning py-1 px-2 small mb-1">Multipart: use Swagger UI para archivos.</p>
+                    }
+                    else
+                    {
+                        <textarea class="form-control form-control-sm font-monospace mb-1" rows="6" @bind="_bodyJson"></textarea>
+                    }
+                }
+
+                <div class="d-flex gap-1 flex-wrap">
+                    <button type="button" class="btn btn-primary btn-sm" disabled="@_executing" @onclick="ExecuteAsync">
+                        @(_executing ? "…" : "Ejecutar")
+                    </button>
+                    @if (_selected.HasRequestBody)
+                    {
+                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ResetBodyExampleAsync">Ejemplo JSON</button>
+                    }
+</div>
+                </div>
+
+                <div class="api-explorer-response flex-shrink-0 border-top pt-2 mt-1" @ref="_responseAnchor">
+                    @if (_executing)
+                    {
+                        <p class="small text-muted mb-0">Ejecutando…</p>
+                    }
+                    else if (_lastResult is null)
+                    {
+                        <p class="small text-muted mb-0">Pulse <strong>Ejecutar</strong> para ver la respuesta y el botón <strong>Copiar respuesta</strong>.</p>
+                    }
+                    else
+                    {
+                        <DrrApiResponsePanel SectionTitle="Respuesta de la API" Result="_lastResult" />
+                    }
+                </div>
+            }
+        </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private string? _error;
+    private List<SwaggerOperationInfo> _operations = [];
+    private List<string> _tags = [];
+    private string _filterText = "";
+    private string _selectedTag = "";
+    private SwaggerOperationInfo? _selected;
+    private readonly Dictionary<string, string> _paramValues = new(StringComparer.OrdinalIgnoreCase);
+    private string _bodyJson = "{}";
+    private string? _manualBearer;
+    private DrrApiOperationResult? _lastResult;
+    private bool _executing;
+    private ElementReference _responseAnchor;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCatalogAsync();
+    }
+
+    /// <summary>Recarga el catálogo (p. ej. al abrir el modal).</summary>
+    public async Task RefreshCatalogAsync()
+    {
+        _loading = true;
+        _error = null;
+        await LoadCatalogAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadCatalogAsync()
+    {
+        try
+        {
+            _operations = (await Catalog.GetOperationsAsync()).ToList();
+            _tags = _operations.Select(o => o.Tag).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(t => t).ToList();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private IEnumerable<SwaggerOperationInfo> FilteredOperations()
+    {
+        IEnumerable<SwaggerOperationInfo> q = _operations;
+        if (!string.IsNullOrWhiteSpace(_selectedTag))
+            q = q.Where(o => string.Equals(o.Tag, _selectedTag, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(_filterText))
+        {
+            var f = _filterText.Trim();
+            q = q.Where(o =>
+                o.Path.Contains(f, StringComparison.OrdinalIgnoreCase) ||
+                o.Method.Contains(f, StringComparison.OrdinalIgnoreCase) ||
+                (o.Summary?.Contains(f, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+        return q;
+    }
+
+    private async Task SelectOperationAsync(SwaggerOperationInfo op)
+    {
+        _selected = op;
+        _paramValues.Clear();
+        // Solo defaults reales; nunca "null" en inputs (evita errores en GET).
+        foreach (var p in op.Parameters)
+        {
+            if (IsUsableParamValue(p.DefaultValue))
+                _paramValues[p.Name] = p.DefaultValue!;
+        }
+        _lastResult = null;
+        await ResetBodyExampleAsync();
+    }
+
+    private async Task ResetBodyExampleAsync()
+    {
+        if (_selected?.HasRequestBody == true)
+            _bodyJson = await Catalog.GetSchemaExampleJsonAsync(_selected.RequestBodySchemaRef) ?? "{}";
+        else
+            _bodyJson = "{}";
+    }
+
+    private string GetParamValue(string name) =>
+        _paramValues.TryGetValue(name, out var v) ? v : "";
+
+    private void SetParamValue(string name, string? value)
+    {
+        if (!IsUsableParamValue(value))
+            _paramValues.Remove(name);
+        else
+            _paramValues[name] = value!.Trim();
+    }
+
+    private static bool IsUsableParamValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+        return !string.Equals(value.Trim(), "null", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task ExecuteAsync()
+    {
+        if (_selected is null)
+            return;
+
+        _executing = true;
+        _lastResult = null;
+        try
+        {
+            var method = new HttpMethod(_selected.Method);
+            var query = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in _selected.Parameters.Where(x => x.In is "query"))
+            {
+                if (_paramValues.TryGetValue(p.Name, out var val) && IsUsableParamValue(val))
+                    query[p.Name] = val;
+            }
+
+            string? body = null;
+            if (_selected.HasRequestBody && method != HttpMethod.Get && method != HttpMethod.Head)
+            {
+                if (_selected.RequestBodyContentTypes.Any(c => c.Contains("multipart", StringComparison.OrdinalIgnoreCase)))
+                {
+                    _lastResult = new DrrApiOperationResult(false,
+                        "Multipart no soportado aquí.", null, null, null, null, null);
+                    return;
+                }
+                body = string.IsNullOrWhiteSpace(_bodyJson) ? "{}" : _bodyJson;
+            }
+
+            var call = new DrrApiCall
+            {
+                Method = method,
+                RelativePath = _selected.RelativePath,
+                QueryParameters = query.Count > 0 ? query : null,
+                Body = body,
+                AuthMode = _selected.AuthMode,
+                UseIdempotencyKey = _selected.SuggestsIdempotencyKey,
+                LogCategory = $"Explorer.{_selected.Method}.{_selected.Path}"
+            };
+
+            _lastResult = string.IsNullOrWhiteSpace(_manualBearer)
+                ? await ApiClient.SendAsync(call)
+                : await ApiClient.SendAsync(call, _manualBearer.Trim());
+
+            if (_lastResult.Ok)
+                await ActivityLog.LogInfoAsync("UI.Explorer", $"OK {_selected.DisplayKey}", null);
+        }
+        catch (Exception ex)
+        {
+            await ActivityLog.LogErrorAsync("UI.Explorer", ex, _selected.DisplayKey);
+            _lastResult = new DrrApiOperationResult(false, ex.Message, null, null, null, null, null);
+        }
+        finally
+        {
+            _executing = false;
+            await InvokeAsync(StateHasChanged);
+            if (_lastResult is not null)
+            {
+                try
+                {
+                    await Task.Yield();
+                    await Js.InvokeVoidAsync("drrScrollIntoView", _responseAnchor);
+                }
+                catch
+                {
+                    // ignorar si scroll no disponible
+                }
+            }
+        }
+    }
+}

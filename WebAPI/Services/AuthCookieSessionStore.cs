@@ -14,6 +14,7 @@ public sealed class AuthCookieSessionStore : IAuthSessionStore
     public const string KeyUserToken = "DrrWeb_userTok";
     public const string KeyDevUserName = "DrrWeb_devUser";
     public const string KeyApiUserName = "DrrWeb_apiUser";
+    public const string KeyCompanyDisplayName = "DrrWeb_companyName";
 
     private readonly IJSRuntime _js;
     private readonly ILogger<AuthCookieSessionStore> _logger;
@@ -35,6 +36,7 @@ public sealed class AuthCookieSessionStore : IAuthSessionStore
             var userTok = await GetAsync(KeyUserToken, cancellationToken).ConfigureAwait(false);
             var devUser = await GetAsync(KeyDevUserName, cancellationToken).ConfigureAwait(false);
             var apiUser = await GetAsync(KeyApiUserName, cancellationToken).ConfigureAwait(false);
+            var companyName = await GetAsync(KeyCompanyDisplayName, cancellationToken).ConfigureAwait(false);
 
             return new LoginSessionSnapshot
             {
@@ -42,7 +44,8 @@ public sealed class AuthCookieSessionStore : IAuthSessionStore
                 DeveloperToken = devTok,
                 UserToken = userTok,
                 DeveloperUserName = devUser,
-                ApiUserName = apiUser
+                ApiUserName = apiUser,
+                CompanyDisplayName = companyName
             };
         }
         catch (Exception ex) when (ex is JSException or InvalidOperationException)
@@ -61,6 +64,7 @@ public sealed class AuthCookieSessionStore : IAuthSessionStore
             await SetOrRemoveAsync(KeyUserToken, snapshot.UserToken, cancellationToken).ConfigureAwait(false);
             await SetOrRemoveAsync(KeyDevUserName, snapshot.DeveloperUserName, cancellationToken).ConfigureAwait(false);
             await SetOrRemoveAsync(KeyApiUserName, snapshot.ApiUserName, cancellationToken).ConfigureAwait(false);
+            await SetOrRemoveAsync(KeyCompanyDisplayName, snapshot.CompanyDisplayName, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is JSException or InvalidOperationException)
         {
@@ -86,6 +90,7 @@ public sealed class AuthCookieSessionStore : IAuthSessionStore
         try
         {
             await _js.InvokeVoidAsync("drrAuthCookies.remove", cancellationToken, KeyCompany).ConfigureAwait(false);
+            await _js.InvokeVoidAsync("drrAuthCookies.remove", cancellationToken, KeyCompanyDisplayName).ConfigureAwait(false);
             await _js.InvokeVoidAsync("drrAuthCookies.remove", cancellationToken, KeyDevToken).ConfigureAwait(false);
             await _js.InvokeVoidAsync("drrAuthCookies.remove", cancellationToken, KeyDevUserName).ConfigureAwait(false);
             await _js.InvokeVoidAsync("drrAuthCookies.remove", cancellationToken, KeyUserToken).ConfigureAwait(false);

@@ -1,0 +1,243 @@
+@* Login Developer + User en panel compacto (página principal). *@
+@inject IDrrAuthService Auth
+@inject IActivityLog ActivityLog
+@inject IAuthSessionStore SessionStore
+@inject ActiveCompanyState CompanyState
+
+<div class="row g-2 api-auth-compact">
+    <div class="col-lg-6 d-flex flex-column">
+        <div class="card border">
+            <div class="card-header py-1 px-2 small fw-semibold d-flex justify-content-between align-items-center">
+                <span>1 — DeveloperToken</span>
+                @if (_developerToken is not null)
+                {
+                    <button type="button" class="btn btn-link btn-sm py-0 text-danger"
+                            disabled="@_busyDev" @onclick="OnLogoutDeveloperAsync">Cerrar sesión</button>
+                }
+            </div>
+            <div class="card-body p-2">
+                <div class="row g-1">
+                    <div class="col-12">
+                        <label class="api-label-compact">Company token</label>
+                        <input class="form-control form-control-sm" type="password"
+                               autocomplete="off" @bind="_companyToken" @bind:event="oninput" />
+                    </div>
+                    <div class="col-6">
+                        <label class="api-label-compact">Usuario dev</label>
+                        <input class="form-control form-control-sm" autocomplete="username" @bind="_devUser" @bind:event="oninput" />
+                    </div>
+                    <div class="col-6">
+                        <label class="api-label-compact">Contraseña</label>
+                        <input class="form-control form-control-sm" type="password"
+                               autocomplete="current-password" @bind="_devPwd" @bind:event="oninput" />
+                    </div>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm mt-2" disabled="@_busyDev" @onclick="OnDeveloperLoginAsync">
+                    @(_busyDev ? "…" : "Obtener DeveloperToken")
+                </button>
+                @if (!string.IsNullOrEmpty(_devMessage))
+                {
+                    <p class="small mb-0 mt-1 @(_devOk ? "text-success" : "text-danger")">@_devMessage</p>
+                }
+            </div>
+        </div>
+        @if (_devAuthResult is not null)
+        {
+            <div class="mt-2">
+                <DrrApiResponsePanel ShowGridButton="false"
+                                     SectionTitle="Respuesta API (developer)"
+                                     Result="@ApiResponseTextFormatter.ToDrrApiResult(_devAuthResult)" />
+            </div>
+        }
+    </div>
+    <div class="col-lg-6 d-flex flex-column">
+        <div class="card border @(_developerToken is null ? "opacity-75" : "")">
+            <div class="card-header py-1 px-2 small fw-semibold d-flex justify-content-between align-items-center">
+                <span>2 — UserToken</span>
+                @if (_userToken is not null)
+                {
+                    <button type="button" class="btn btn-link btn-sm py-0 text-danger"
+                            disabled="@_busyUser" @onclick="OnLogoutUserAsync">Cerrar sesión</button>
+                }
+            </div>
+            <div class="card-body p-2">
+                <div class="row g-1">
+                    <div class="col-6">
+                        <label class="api-label-compact">Usuario API</label>
+                        <input class="form-control form-control-sm" disabled="@(_developerToken is null)"
+                               @bind="_apiUser" @bind:event="oninput" />
+                    </div>
+                    <div class="col-6">
+                        <label class="api-label-compact">Contraseña</label>
+                        <input class="form-control form-control-sm" type="password"
+                               disabled="@(_developerToken is null)" @bind="_apiPwd" @bind:event="oninput" />
+                    </div>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm mt-2"
+                        disabled="@(_busyUser || _developerToken is null)" @onclick="OnUserLoginAsync">
+                    @(_busyUser ? "…" : "Obtener UserToken")
+                </button>
+                @if (!string.IsNullOrEmpty(_userMessage))
+                {
+                    <p class="small mb-0 mt-1 @(_userOk ? "text-success" : "text-danger")">@_userMessage</p>
+                }
+            </div>
+        </div>
+        @if (_userAuthResult is not null)
+        {
+            <div class="mt-2">
+                <DrrApiResponsePanel ShowGridButton="false"
+                                     SectionTitle="Respuesta API (usuario)"
+                                     Result="@ApiResponseTextFormatter.ToDrrApiResult(_userAuthResult)" />
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>true cuando DeveloperToken y UserToken están disponibles.</summary>
+    [Parameter] public EventCallback<bool> OnAuthenticationChanged { get; set; }
+
+    public bool IsFullyAuthenticated => !string.IsNullOrEmpty(_developerToken) && !string.IsNullOrEmpty(_userToken);
+
+    private string _companyToken = "";
+    private string _devUser = "";
+    private string _devPwd = "";
+    private string _apiUser = "";
+    private string _apiPwd = "";
+    private string? _developerToken;
+    private string? _userToken;
+    private string? _companyDisplayName;
+    private bool _busyDev;
+    private bool _busyUser;
+    private bool _devOk;
+    private bool _userOk;
+    private string? _devMessage;
+    private string? _userMessage;
+    private AuthOperationResult? _devAuthResult;
+    private AuthOperationResult? _userAuthResult;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ActivityLog.EnsureInitializedAsync();
+        await RestoreSessionFromCookiesAsync();
+        await NotifyAuthAsync();
+    }
+
+    private async Task RestoreSessionFromCookiesAsync()
+    {
+        var s = await SessionStore.LoadAsync();
+        _companyToken = s.CompanyToken ?? "";
+        _devUser = s.DeveloperUserName ?? "";
+        _apiUser = s.ApiUserName ?? "";
+        _developerToken = s.DeveloperToken;
+        _userToken = s.UserToken;
+        _companyDisplayName = s.CompanyDisplayName;
+        CompanyState.SetDisplayName(_companyDisplayName);
+        if (_developerToken is not null) _devOk = true;
+        if (_userToken is not null) _userOk = true;
+    }
+
+    private async Task NotifyAuthAsync() => await OnAuthenticationChanged.InvokeAsync(IsFullyAuthenticated);
+
+    private Task PersistSessionAsync() =>
+        SessionStore.SaveAsync(new LoginSessionSnapshot
+        {
+            CompanyToken = _companyToken,
+            DeveloperToken = _developerToken,
+            UserToken = _userToken,
+            DeveloperUserName = _devUser,
+            ApiUserName = _apiUser,
+            CompanyDisplayName = _companyDisplayName
+        });
+
+    private async Task ApplyCompanyFromResponseAsync(AuthOperationResult r)
+    {
+        var name = AuthResponseJsonParser.TryParseCompanyName(r.FullResponseBody);
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        _companyDisplayName = name.Trim();
+        CompanyState.SetDisplayName(_companyDisplayName);
+    }
+
+    private async Task OnDeveloperLoginAsync()
+    {
+        _busyDev = true;
+        _devMessage = null;
+        _devAuthResult = null;
+        _developerToken = null;
+        _userToken = null;
+        _userAuthResult = null;
+        try
+        {
+            var r = await Auth.RequestDeveloperTokenAsync(_companyToken, _devUser, _devPwd);
+            _devAuthResult = r;
+            _devOk = r.Ok;
+            _developerToken = r.Token;
+            _devMessage = r.Ok ? "DeveloperToken OK." : (r.UserMessage ?? "Error");
+            await ApplyCompanyFromResponseAsync(r);
+            if (r.Ok) await PersistSessionAsync();
+        }
+        finally
+        {
+            _busyDev = false;
+            await NotifyAuthAsync();
+        }
+    }
+
+    private async Task OnUserLoginAsync()
+    {
+        if (_developerToken is null) return;
+        _busyUser = true;
+        _userMessage = null;
+        _userAuthResult = null;
+        _userToken = null;
+        try
+        {
+            var r = await Auth.RequestUserTokenAsync(_developerToken, _apiUser, _apiPwd);
+            _userAuthResult = r;
+            _userOk = r.Ok;
+            _userToken = r.Token;
+            _userMessage = r.Ok ? "UserToken OK." : (r.UserMessage ?? "Error");
+            await ApplyCompanyFromResponseAsync(r);
+            if (r.Ok) await PersistSessionAsync();
+        }
+        finally
+        {
+            _busyUser = false;
+            await NotifyAuthAsync();
+        }
+    }
+
+    private async Task OnLogoutUserAsync()
+    {
+        await SessionStore.ClearUserSessionAsync();
+        _userToken = null;
+        _userOk = false;
+        _userMessage = null;
+        _userAuthResult = null;
+        _apiPwd = "";
+        await PersistSessionAsync();
+        await NotifyAuthAsync();
+    }
+
+    private async Task OnLogoutDeveloperAsync()
+    {
+        await SessionStore.ClearDeveloperSessionAsync();
+        _developerToken = null;
+        _userToken = null;
+        _companyDisplayName = null;
+        _devOk = false;
+        _userOk = false;
+        _devMessage = null;
+        _userMessage = null;
+        _devAuthResult = null;
+        _userAuthResult = null;
+        _devPwd = "";
+        _apiPwd = "";
+        CompanyState.SetDisplayName(null);
+        await PersistSessionAsync();
+        await NotifyAuthAsync();
+    }
+}

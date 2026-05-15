@@ -1,0 +1,6 @@
+@* Badge compacto con color por verbo (estilo Swagger). *@
+<span class="@HttpMethodStyle.BadgeClass(Method)">@Method</span>
+
+@code {
+  [Parameter, EditorRequired] public string Method { get; set; } = "GET";
+}

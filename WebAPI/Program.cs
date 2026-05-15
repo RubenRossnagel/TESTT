@@ -29,5 +29,17 @@ builder.Services.AddHttpClient("DrrApi", (sp, client) =>
 builder.Services.AddScoped<IActivityLog, ActivityLogService>();
 builder.Services.AddScoped<IDrrAuthService, DrrAuthService>();
 builder.Services.AddScoped<IAuthSessionStore, AuthCookieSessionStore>();
+builder.Services.AddScoped<ActiveCompanyState>();
+builder.Services.AddScoped<IJsonGridLayoutStore, JsonGridLayoutStore>();
+
+builder.Services.AddScoped<IDrrBearerTokenProvider, DrrBearerTokenProvider>();
+builder.Services.AddScoped<IDrrApiClient, DrrApiClient>();
+builder.Services.AddScoped<IEmpresaApiService, WebAPI.Services.DrrApi.EmpresaApiService>();
+builder.Services.AddScoped<IProductoApiService, WebAPI.Services.DrrApi.ProductoApiService>();
+
+builder.Services.AddHttpClient<ISwaggerCatalogService, SwaggerCatalogService>(client =>
+{
+    client.BaseAddress = new Uri(builder.HostEnvironment.BaseAddress);
+});
 
 await builder.Build().RunAsync();

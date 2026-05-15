@@ -10,6 +10,8 @@ public sealed class LoginSessionSnapshot
     public string? UserToken { get; set; }
     public string? DeveloperUserName { get; set; }
     public string? ApiUserName { get; set; }
+    /// <summary>Nombre legible de la empresa (p. ej. desde data.company del TokenDeveloper).</summary>
+    public string? CompanyDisplayName { get; set; }
 
     public bool HasDeveloperSession => !string.IsNullOrEmpty(DeveloperToken);
     public bool HasUserSession => !string.IsNullOrEmpty(UserToken);

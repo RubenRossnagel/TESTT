@@ -1,0 +1,411 @@
+@* Grilla JSON: pantalla completa, columnas redimensionables, reordenables y layout persistido. *@
+@inject IJsonGridLayoutStore LayoutStore
+@implements IAsyncDisposable
+
+<DrrModal IsOpen="IsOpen" Title="@_title"
+          SizeClass="modal-fullscreen"
+          DialogExtraClass="api-json-grid-modal-dialog m-0"
+          ContentCssClass="api-json-grid-modal-content"
+          BodyCssClass="p-2 api-json-grid-modal-body"
+          OnClose="OnGridModalCloseAsync">
+
+    @if (_resizeColumn is not null)
+    {
+        <div class="api-grid-resize-overlay"
+             @onpointermove="OnResizePointerMove"
+             @onpointerup="OnResizePointerUp"
+             @onpointercancel="OnResizePointerUp"></div>
+    }
+
+    @if (_parseError is not null)
+    {
+        <p class="alert alert-warning py-2 px-2 small mb-0">@_parseError</p>
+    }
+    else if (_data is not null)
+    {
+        <div class="api-json-grid-shell d-flex flex-column h-100 min-h-0">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2 flex-shrink-0">
+                <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="OpenColumnPicker">
+                    <i class="bi bi-layout-three-columns"></i> Columnas
+                </button>
+            </div>
+
+            @if (!GetVisibleColumns().Any())
+            {
+                <p class="small text-muted mb-0">Seleccione al menos una columna.</p>
+            }
+            else
+            {
+                <div class="api-json-grid-wrap border rounded flex-grow-1 min-h-0">
+                    <table class="table table-sm table-striped table-hover mb-0 api-json-grid">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="text-muted text-end api-json-col-idx" style="width:3rem">#</th>
+                                @foreach (var col in GetVisibleColumns())
+                                {
+                                    <th class="api-json-th position-relative"
+                                        style="@GetColumnStyle(col)"
+                                        title="Arrastrar para reordenar"
+                                        draggable="true"
+                                        @ondragstart="() => OnColumnDragStart(col)"
+                                        @ondragenter="() => OnColumnDragEnter(col)"
+                                        @ondragover:preventDefault
+                                        @ondrop="() => OnColumnDrop(col)"
+                                        @ondragend="OnColumnDragEnd">
+                                        <span class="api-json-th-label text-truncate">@col</span>
+                                        <span class="api-col-resizer"
+                                              title="Arrastrar para cambiar ancho"
+                                              @onpointerdown="e => OnResizePointerDown(col, e)"
+                                              @onpointerdown:stopPropagation></span>
+                                    </th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @{ var rowNum = 0; }
+                            @foreach (var row in GetPagedRows())
+                            {
+                                rowNum++;
+                                <tr>
+                                    <td class="text-muted text-end api-json-col-idx">@((_pageIndex * PageSize) + rowNum)</td>
+                                    @foreach (var col in GetVisibleColumns())
+                                    {
+                                        var cell = row.TryGetValue(col, out var v) ? v : TabularCellValue.Simple("");
+                                        <td class="@GetCellClass(cell)" style="@GetColumnStyle(col)" title="@GetCellTitle(cell)">@cell.Display</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                @if (_totalPages > 1)
+                {
+                    <div class="d-flex align-items-center justify-content-between mt-2 flex-shrink-0">
+                        <button type="button" class="btn btn-outline-secondary btn-sm"
+                                disabled="@(_pageIndex == 0)" @onclick="PrevPage">Anterior</button>
+                        <span class="small text-muted">Página @(_pageIndex + 1) de @_totalPages</span>
+                        <button type="button" class="btn btn-outline-secondary btn-sm"
+                                disabled="@(_pageIndex >= _totalPages - 1)" @onclick="NextPage">Siguiente</button>
+                    </div>
+                }
+            }
+        </div>
+    }
+    else
+    {
+        <p class="small text-muted mb-0">Sin datos.</p>
+    }
+
+    @if (_data is not null)
+    {
+        <JsonGridColumnPickerModal IsOpen="_columnPickerOpen"
+                                   OnClose="CloseColumnPicker"
+                                   Columns="_data.Columns"
+                                   Order="_columnOrder"
+                                   Visible="_columnVisible"
+                                   ColumnMeta="_data.ColumnMeta"
+                                   OnApply="OnColumnPickerApplyAsync" />
+    }
+</DrrModal>
+
+@code {
+    private const int PageSize = 50;
+    private const int DefaultColumnWidthPx = 120;
+    private const int MinColumnWidthPx = 56;
+    private const int MaxColumnWidthPx = 640;
+
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public string? JsonBody { get; set; }
+    [Parameter] public string Title { get; set; } = "Datos de la respuesta";
+
+    private TabularDataSet? _data;
+    private string? _parseError;
+    private string _title = "Datos de la respuesta";
+    private string? _gridStorageKey;
+    private List<string> _columnOrder = [];
+    private readonly Dictionary<string, bool> _columnVisible = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _columnWidthsPx = new(StringComparer.OrdinalIgnoreCase);
+    private bool _columnPickerOpen;
+    private int _pageIndex;
+    private int _totalPages = 1;
+    private int _visibleRowCount;
+    private bool _layoutLoaded;
+
+    private string? _resizeColumn;
+    private double _resizeStartX;
+    private int _resizeStartWidth;
+    private string? _dragColumn;
+    private string? _dragOverColumn;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _title = string.IsNullOrWhiteSpace(Title) ? "Datos de la respuesta" : Title;
+        if (!IsOpen)
+        {
+            _layoutLoaded = false;
+            return;
+        }
+
+        if (JsonTabularDataParser.TryParse(JsonBody, out var data, out var err))
+        {
+            _data = data;
+            _parseError = null;
+            _gridStorageKey = BuildGridStorageKey(_data!);
+            _columnOrder = _data!.Columns.ToList();
+            _columnWidthsPx.Clear();
+            _columnVisible.Clear();
+
+            foreach (var col in _data.Columns)
+            {
+                var visible = _data.ColumnMeta.TryGetValue(col, out var meta) && meta.DefaultVisible;
+                _columnVisible[col] = visible;
+                _columnWidthsPx[col] = DefaultColumnWidthPx;
+            }
+
+            if (!_layoutLoaded)
+            {
+                await ApplySavedLayoutAsync();
+                _layoutLoaded = true;
+            }
+
+            _pageIndex = 0;
+            RecalcPaging();
+        }
+        else
+        {
+            _data = null;
+            _parseError = err;
+            _totalPages = 1;
+            _visibleRowCount = 0;
+        }
+    }
+
+    private static string BuildGridStorageKey(TabularDataSet data)
+    {
+        var hint = data.SourceHint ?? "root";
+        var cols = string.Join('|', data.Columns.OrderBy(c => c, StringComparer.OrdinalIgnoreCase));
+        return $"{hint}_{cols.GetHashCode(StringComparison.Ordinal):X8}";
+    }
+
+    private async Task ApplySavedLayoutAsync()
+    {
+        if (_data is null || _gridStorageKey is null)
+            return;
+
+        var prefs = await LayoutStore.LoadAsync(_gridStorageKey);
+        if (prefs is null)
+            return;
+
+        if (prefs.ColumnOrder is { Count: > 0 })
+        {
+            var merged = new List<string>();
+            foreach (var col in prefs.ColumnOrder)
+            {
+                if (_data.Columns.Contains(col, StringComparer.OrdinalIgnoreCase) && !merged.Contains(col, StringComparer.OrdinalIgnoreCase))
+                    merged.Add(col);
+            }
+            foreach (var col in _data.Columns)
+            {
+                if (!merged.Contains(col, StringComparer.OrdinalIgnoreCase))
+                    merged.Add(col);
+            }
+            _columnOrder = merged;
+        }
+
+        if (prefs.ColumnWidthsPx is not null)
+        {
+            foreach (var (col, w) in prefs.ColumnWidthsPx)
+            {
+                if (_data.Columns.Contains(col, StringComparer.OrdinalIgnoreCase))
+                    _columnWidthsPx[col] = Math.Clamp(w, MinColumnWidthPx, MaxColumnWidthPx);
+            }
+        }
+
+        if (prefs.ColumnVisible is not null)
+        {
+            foreach (var (col, vis) in prefs.ColumnVisible)
+            {
+                if (_data.Columns.Contains(col, StringComparer.OrdinalIgnoreCase))
+                    _columnVisible[col] = vis;
+            }
+        }
+    }
+
+    private async Task SaveLayoutAsync()
+    {
+        if (_data is null || _gridStorageKey is null)
+            return;
+
+        await LayoutStore.SaveAsync(_gridStorageKey, new JsonGridLayoutPreferences
+        {
+            ColumnOrder = _columnOrder.ToList(),
+            ColumnWidthsPx = new Dictionary<string, int>(_columnWidthsPx, StringComparer.OrdinalIgnoreCase),
+            ColumnVisible = new Dictionary<string, bool>(_columnVisible, StringComparer.OrdinalIgnoreCase)
+        });
+    }
+
+    private async Task ResetLayoutAsync()
+    {
+        if (_data is null || _gridStorageKey is null)
+            return;
+
+        _columnOrder = _data.Columns.ToList();
+        _columnWidthsPx.Clear();
+        foreach (var col in _data.Columns)
+        {
+            var visible = _data.ColumnMeta.TryGetValue(col, out var meta) && meta.DefaultVisible;
+            _columnVisible[col] = visible;
+            _columnWidthsPx[col] = DefaultColumnWidthPx;
+        }
+
+        await LayoutStore.SaveAsync(_gridStorageKey, new JsonGridLayoutPreferences
+        {
+            ColumnOrder = _columnOrder.ToList(),
+            ColumnWidthsPx = new Dictionary<string, int>(_columnWidthsPx, StringComparer.OrdinalIgnoreCase),
+            ColumnVisible = new Dictionary<string, bool>(_columnVisible, StringComparer.OrdinalIgnoreCase)
+        });
+        StateHasChanged();
+    }
+
+    private void RecalcPaging()
+    {
+        if (_data is null)
+        {
+            _totalPages = 1;
+            _visibleRowCount = 0;
+            return;
+        }
+
+        _totalPages = Math.Max(1, (int)Math.Ceiling(_data.Rows.Count / (double)PageSize));
+        if (_pageIndex >= _totalPages)
+            _pageIndex = _totalPages - 1;
+        _visibleRowCount = GetPagedRows().Count();
+    }
+
+    private IEnumerable<IReadOnlyDictionary<string, TabularCellValue>> GetPagedRows() =>
+        _data?.Rows.Skip(_pageIndex * PageSize).Take(PageSize) ?? [];
+
+    private List<string> GetVisibleColumns() =>
+        _columnOrder.Where(c => _columnVisible.TryGetValue(c, out var v) && v).ToList();
+
+    private bool IsColumnVisible(string col) =>
+        _columnVisible.TryGetValue(col, out var v) && v;
+
+    private async Task SetColumnVisible(string col, bool visible)
+    {
+        _columnVisible[col] = visible;
+        RecalcPaging();
+        await SaveLayoutAsync();
+    }
+
+    private void OpenColumnPicker() => _columnPickerOpen = true;
+
+    private void CloseColumnPicker() => _columnPickerOpen = false;
+
+    private async Task OnColumnPickerApplyAsync(JsonGridColumnPickerResult result)
+    {
+        _columnOrder = result.ColumnOrder.ToList();
+        foreach (var col in _data!.Columns)
+        {
+            if (result.ColumnVisible.TryGetValue(col, out var vis))
+                _columnVisible[col] = vis;
+        }
+        RecalcPaging();
+        if (result.AutoSave)
+            await SaveLayoutAsync();
+    }
+
+    private async Task OnGridModalCloseAsync()
+    {
+        _columnPickerOpen = false;
+        await SaveLayoutAsync();
+        await OnClose.InvokeAsync();
+    }
+
+    private void PrevPage()
+    {
+        if (_pageIndex > 0)
+        {
+            _pageIndex--;
+            RecalcPaging();
+        }
+    }
+
+    private void NextPage()
+    {
+        if (_pageIndex < _totalPages - 1)
+        {
+            _pageIndex++;
+            RecalcPaging();
+        }
+    }
+
+    private string GetColumnStyle(string col)
+    {
+        var w = _columnWidthsPx.TryGetValue(col, out var px) ? px : DefaultColumnWidthPx;
+        return $"width:{w}px;min-width:{w}px;max-width:{w}px";
+    }
+
+    private void OnResizePointerDown(string col, PointerEventArgs e)
+    {
+        _resizeColumn = col;
+        _resizeStartX = e.ClientX;
+        _resizeStartWidth = _columnWidthsPx.TryGetValue(col, out var w) ? w : DefaultColumnWidthPx;
+    }
+
+    private void OnResizePointerMove(PointerEventArgs e)
+    {
+        if (_resizeColumn is null)
+            return;
+        var delta = (int)(e.ClientX - _resizeStartX);
+        _columnWidthsPx[_resizeColumn] = Math.Clamp(_resizeStartWidth + delta, MinColumnWidthPx, MaxColumnWidthPx);
+    }
+
+    private async Task OnResizePointerUp(PointerEventArgs e)
+    {
+        if (_resizeColumn is null)
+            return;
+        _resizeColumn = null;
+        await SaveLayoutAsync();
+    }
+
+    private void OnColumnDragStart(string col) => _dragColumn = col;
+
+    private void OnColumnDragEnter(string col) => _dragOverColumn = col;
+
+    private async Task OnColumnDrop(string targetCol)
+    {
+        if (_dragColumn is null || string.Equals(_dragColumn, targetCol, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var order = _columnOrder.ToList();
+        var fromIdx = order.FindIndex(c => string.Equals(c, _dragColumn, StringComparison.OrdinalIgnoreCase));
+        var toIdx = order.FindIndex(c => string.Equals(c, targetCol, StringComparison.OrdinalIgnoreCase));
+        if (fromIdx < 0 || toIdx < 0)
+            return;
+
+        var item = order[fromIdx];
+        order.RemoveAt(fromIdx);
+        order.Insert(toIdx, item);
+        _columnOrder = order;
+        _dragColumn = null;
+        _dragOverColumn = null;
+        await SaveLayoutAsync();
+    }
+
+    private void OnColumnDragEnd()
+    {
+        _dragColumn = null;
+        _dragOverColumn = null;
+    }
+
+    private static string GetCellClass(TabularCellValue cell) =>
+        cell.IsComplex ? "api-json-cell api-json-cell-complex" : "api-json-cell";
+
+    private static string? GetCellTitle(TabularCellValue cell) =>
+        !string.IsNullOrEmpty(cell.Tooltip) && cell.Tooltip != cell.Display ? cell.Tooltip : null;
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}

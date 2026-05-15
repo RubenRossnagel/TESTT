@@ -1,0 +1,100 @@
+@* Modal flotante: visibilidad y orden de columnas de la grilla JSON. *@
+
+@if (IsOpen && Columns.Count > 0)
+{
+    <div class="api-column-picker-backdrop" @onclick="OnBackdropClick">
+        <div class="api-column-picker-dialog" role="dialog" aria-modal="true" @onclick:stopPropagation="true">
+            <div class="api-column-picker-header d-flex align-items-center justify-content-between py-2 px-3 border-bottom">
+                <h3 class="h6 mb-0">Columnas de la grilla</h3>
+                <button type="button" class="btn-close" aria-label="Cerrar" @onclick="CloseAsync"></button>
+            </div>
+            <div class="api-column-picker-list px-3 py-2">
+                @foreach (var col in Order)
+                {
+                    var meta = ColumnMeta.TryGetValue(col, out var m) ? m : null;
+                    var isDragging = string.Equals(_dragColumn, col, StringComparison.OrdinalIgnoreCase);
+                    <div class="api-column-picker-row d-flex align-items-center gap-2 mb-1 rounded px-1 @(isDragging ? "bg-primary-subtle" : "")"
+                         draggable="true"
+                         @ondragstart="() => OnDragStart(col)"
+                         @ondragover:preventDefault
+                         @ondragenter="() => OnDragEnter(col)"
+                         @ondrop="() => OnDrop(col)"
+                         @ondragend="OnDragEnd">
+                        <span class="text-muted api-column-picker-grip" title="Arrastrar"><i class="bi bi-grip-vertical"></i></span>
+                        <label class="form-check flex-grow-1 mb-0 small text-truncate" title="@col">
+                            <input class="form-check-input" type="checkbox"
+                                   checked="@IsVisible(col)"
+                                   @onchange="e => SetVisible(col, e.Value is true)" />
+                            @col@(meta?.IsComplex == true ? " *" : "")
+                        </label>
+                    </div>
+                }
+            </div>
+            <div class="api-column-picker-footer border-top p-2 d-flex justify-content-end">
+                <button type="button" class="btn btn-primary btn-sm" @onclick="CloseAsync">Listo</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<JsonGridColumnPickerResult> OnApply { get; set; }
+    [Parameter] public IReadOnlyList<string> Columns { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Order { get; set; } = [];
+    [Parameter] public IReadOnlyDictionary<string, bool> Visible { get; set; } = new Dictionary<string, bool>();
+    [Parameter] public IReadOnlyDictionary<string, TabularColumnMeta> ColumnMeta { get; set; } =
+        new Dictionary<string, TabularColumnMeta>();
+
+    private string? _dragColumn;
+
+    private bool IsVisible(string col) =>
+        Visible.TryGetValue(col, out var v) && v;
+
+    private Task ApplyToParentAsync(bool persist) =>
+        OnApply.InvokeAsync(new JsonGridColumnPickerResult(
+            Order.ToList(),
+            new Dictionary<string, bool>(Visible, StringComparer.OrdinalIgnoreCase),
+            AutoSave: persist));
+
+    private Task SetVisible(string col, bool visible)
+    {
+        var dict = new Dictionary<string, bool>(Visible, StringComparer.OrdinalIgnoreCase) { [col] = visible };
+        return OnApply.InvokeAsync(new JsonGridColumnPickerResult(Order.ToList(), dict, AutoSave: false));
+    }
+
+    private void OnDragStart(string col) => _dragColumn = col;
+
+    private void OnDragEnter(string col) { }
+
+    private async Task OnDrop(string targetCol)
+    {
+        if (_dragColumn is null || string.Equals(_dragColumn, targetCol, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var order = Order.ToList();
+        var from = order.FindIndex(c => string.Equals(c, _dragColumn, StringComparison.OrdinalIgnoreCase));
+        var to = order.FindIndex(c => string.Equals(c, targetCol, StringComparison.OrdinalIgnoreCase));
+        if (from < 0 || to < 0)
+            return;
+
+        var item = order[from];
+        order.RemoveAt(from);
+        order.Insert(to, item);
+        _dragColumn = null;
+
+        var vis = new Dictionary<string, bool>(Visible, StringComparer.OrdinalIgnoreCase);
+        await OnApply.InvokeAsync(new JsonGridColumnPickerResult(order, vis, AutoSave: false));
+    }
+
+    private void OnDragEnd() => _dragColumn = null;
+
+    private async Task CloseAsync()
+    {
+        await ApplyToParentAsync(persist: true);
+        await OnClose.InvokeAsync();
+    }
+
+    private Task OnBackdropClick() => CloseAsync();
+}

@@ -1,0 +1,180 @@
+@inject IJSRuntime Js
+
+@if (Result != null)
+{
+    <div class="api-response-panel border rounded overflow-hidden">
+        <button type="button"
+                class="api-response-panel-toggle w-100 d-flex align-items-center gap-2 py-2 px-2 border-0 bg-light text-start"
+                @onclick="ToggleExpanded"
+                aria-expanded="@_expanded">
+            <i class="bi @(_expanded ? "bi-chevron-down" : "bi-chevron-right") text-muted"></i>
+            <span class="small fw-semibold flex-grow-1">@_sectionTitle</span>
+            @if (Result.HttpStatus is int hs)
+            {
+                <span class="badge @StatusBadgeClass(hs)">HTTP @hs</span>
+            }
+            <span class="small text-muted d-none d-sm-inline">@(_expanded ? "Ocultar" : "Mostrar")</span>
+        </button>
+
+        @if (_expanded)
+        {
+            <div class="p-2 border-top">
+                @if (Result.HttpStatus is null && !string.IsNullOrEmpty(Result.UserMessage))
+                {
+                    <p class="mb-2 text-muted small">No hubo respuesta HTTP (red, CORS o token faltante).</p>
+                    <p class="small text-danger mb-0">@Result.UserMessage</p>
+                }
+                else if (Result.HttpStatus is int hs2)
+                {
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2 d-sm-none">
+                        <span class="badge @StatusBadgeClass(hs2)">HTTP @hs2</span>
+                        <span class="small text-muted">@(Result.ResponseContentType ?? "—")</span>
+                    </div>
+                    <p class="small text-muted mb-2 d-none d-sm-block">@(Result.ResponseContentType ?? "—")</p>
+                }
+
+                @if (HasResponseContent)
+                {
+                    @if (!string.IsNullOrEmpty(_inlinePreview))
+                    {
+                        <pre class="api-response-inline-pre small mb-2 bg-white p-2 rounded border text-break">@_inlinePreview</pre>
+                    }
+                    else if (Result.HttpStatus != null)
+                    {
+                        <p class="mb-2 small text-muted">Sin cuerpo; puede copiar estado HTTP y cabeceras.</p>
+                    }
+                    <div class="d-flex flex-wrap gap-1 align-items-center">
+                        <button type="button" class="btn btn-outline-primary btn-sm" @onclick="OpenPreviewModal" disabled="@string.IsNullOrEmpty(_displayBody)">
+                            <i class="bi bi-eye"></i> Previsualizar
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="CopyAsync">
+                            <i class="bi bi-clipboard"></i> @(_copied ? "Copiado" : "Copiar respuesta")
+                        </button>
+                        @if (ShowGridButton && !string.IsNullOrEmpty(Result.FullResponseBody))
+                        {
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="OpenGridModal">
+                                <i class="bi bi-table"></i> Ver en grilla
+                            </button>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <JsonResponsePreviewModal IsOpen="_previewOpen"
+                              Title="Respuesta API"
+                              HttpStatus="Result.HttpStatus"
+                              ReasonPhrase="Result.ResponseReasonPhrase"
+                              ContentType="Result.ResponseContentType"
+                              Body="@_displayBody"
+                              OnClose="ClosePreviewModal" />
+
+    @if (ShowGridButton)
+    {
+        <JsonDataGridModal IsOpen="_gridOpen" JsonBody="@Result?.FullResponseBody" Title="Respuesta API"
+                           OnClose="CloseGridModal" />
+    }
+}
+
+@code {
+    [Parameter] public DrrApiOperationResult? Result { get; set; }
+    /// <summary>false en login dev/user; true en el explorador de operaciones.</summary>
+    [Parameter] public bool ShowGridButton { get; set; } = true;
+    /// <summary>Texto del encabezado colapsable.</summary>
+    [Parameter] public string SectionTitle { get; set; } = "Respuesta API";
+    /// <summary>Si true, el panel inicia expandido al mostrar una respuesta nueva.</summary>
+    [Parameter] public bool DefaultExpanded { get; set; } = true;
+
+    private bool _gridOpen;
+    private bool _previewOpen;
+    private bool _copied;
+    private bool _expanded = true;
+    private string _inlinePreview = "";
+    private string _displayBody = "";
+    private string _sectionTitle = "Respuesta API";
+    private string? _lastResultKey;
+
+    private bool HasResponseContent => Result is not null && (
+        Result.HttpStatus is not null ||
+        !string.IsNullOrWhiteSpace(Result.FullResponseBody) ||
+        !string.IsNullOrWhiteSpace(Result.ResponseSnippet) ||
+        !string.IsNullOrWhiteSpace(Result.UserMessage));
+
+    protected override void OnParametersSet()
+    {
+        _sectionTitle = string.IsNullOrWhiteSpace(SectionTitle) ? "Respuesta API" : SectionTitle;
+        _displayBody = ApiResponseTextFormatter.GetDisplayBody(Result);
+        _inlinePreview = TruncateForInline(_displayBody);
+        if (!HasResponseContent)
+            _copied = false;
+
+        // Nueva respuesta → volver a expandir si DefaultExpanded.
+        var key = Result is null ? null : $"{Result.HttpStatus}|{Result.FullResponseBody?.Length}|{Result.UserMessage}";
+        if (key != _lastResultKey)
+        {
+            _lastResultKey = key;
+            _expanded = DefaultExpanded;
+        }
+    }
+
+    private void ToggleExpanded() => _expanded = !_expanded;
+
+    private static string TruncateForInline(string? body, int maxChars = 600)
+    {
+        if (string.IsNullOrEmpty(body))
+            return "";
+        var pretty = ApiResponseTextFormatter.PrettifyBody(body);
+        if (pretty.Length <= maxChars)
+            return pretty;
+        return pretty[..maxChars] + "\n… (use Previsualizar para ver todo)";
+    }
+
+    private static string StatusBadgeClass(int code) => code switch
+    {
+        >= 200 and < 300 => "text-bg-success",
+        >= 400 and < 500 => "text-bg-warning",
+        >= 500 => "text-bg-danger",
+        _ => "text-bg-secondary"
+    };
+
+    private void OpenPreviewModal() => _previewOpen = true;
+
+    private Task ClosePreviewModal()
+    {
+        _previewOpen = false;
+        return Task.CompletedTask;
+    }
+
+    private void OpenGridModal() => _gridOpen = true;
+
+    private Task CloseGridModal()
+    {
+        _gridOpen = false;
+        return Task.CompletedTask;
+    }
+
+    private async Task CopyAsync()
+    {
+        if (Result is null)
+            return;
+        try
+        {
+            await Js.InvokeVoidAsync("drrCopyToClipboard", ApiResponseTextFormatter.FormatDump(Result));
+            _copied = true;
+            StateHasChanged();
+            _ = ResetCopiedAsync();
+        }
+        catch
+        {
+            // ignorar si el portapapeles no está disponible
+        }
+    }
+
+    private async Task ResetCopiedAsync()
+    {
+        await Task.Delay(2000);
+        _copied = false;
+        await InvokeAsync(StateHasChanged);
+    }
+}

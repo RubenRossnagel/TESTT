@@ -1,0 +1,79 @@
+@* Modal: vista previa del cuerpo de respuesta (JSON formateado si aplica). *@
+@inject IJSRuntime Js
+
+<DrrModal IsOpen="IsOpen" Title="@Title" SizeClass="modal-lg modal-dialog-scrollable"
+          BodyCssClass="p-2 api-response-preview-body" OnClose="OnClose">
+    <ChildContent>
+        @if (HttpStatus is int hs)
+        {
+            <p class="small mb-2">
+                <span class="badge @StatusBadgeClass(hs)">HTTP @hs</span>
+                @if (!string.IsNullOrEmpty(ReasonPhrase))
+                {
+                    <span class="text-muted ms-1">@ReasonPhrase</span>
+                }
+                <span class="text-muted ms-2">@ContentType</span>
+            </p>
+        }
+        <pre class="api-response-preview-pre font-monospace small mb-0">@_displayBody</pre>
+    </ChildContent>
+    <Footer>
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="CopyAsync">
+            <i class="bi bi-clipboard"></i> @(_copied ? "Copiado" : "Copiar respuesta")
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" @onclick="OnClose">Cerrar</button>
+    </Footer>
+</DrrModal>
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public string Title { get; set; } = "Vista previa de respuesta";
+    [Parameter] public int? HttpStatus { get; set; }
+    [Parameter] public string? ReasonPhrase { get; set; }
+    [Parameter] public string? ContentType { get; set; }
+    [Parameter] public string? Body { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _displayBody = "";
+    private bool _copied;
+
+    protected override void OnParametersSet()
+    {
+        _displayBody = ApiResponseTextFormatter.PrettifyBody(Body);
+        if (!IsOpen)
+            _copied = false;
+    }
+
+    private static string StatusBadgeClass(int code) => code switch
+    {
+        >= 200 and < 300 => "text-bg-success",
+        >= 400 and < 500 => "text-bg-warning",
+        >= 500 => "text-bg-danger",
+        _ => "text-bg-secondary"
+    };
+
+    private string CopyText() =>
+        ApiResponseTextFormatter.FormatDump(HttpStatus, ReasonPhrase, ContentType, Body);
+
+    private async Task CopyAsync()
+    {
+        try
+        {
+            await Js.InvokeVoidAsync("drrCopyToClipboard", CopyText());
+            _copied = true;
+            StateHasChanged();
+            _ = ResetCopiedAsync();
+        }
+        catch
+        {
+            // ignorar si el portapapeles no está disponible
+        }
+    }
+
+    private async Task ResetCopiedAsync()
+    {
+        await Task.Delay(2000);
+        _copied = false;
+        await InvokeAsync(StateHasChanged);
+    }
+}

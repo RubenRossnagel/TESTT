@@ -1,0 +1,100 @@
+@page "/api-tipadas"
+@inject IEmpresaApiService EmpresaApi
+@inject IProductoApiService ProductoApi
+
+<PageTitle>API tipadas — DRR</PageTitle>
+
+<h1 class="h3 mb-3">Llamadas tipadas (objetos)</h1>
+<p class="text-muted small">
+    Servicios de dominio sobre <code>IDrrApiClient</code>. Para el catálogo completo use
+    <a href="explorador-api">Explorador API</a>.
+</p>
+
+<div class="row g-3">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-body">
+                <h2 class="h6">Empresa</h2>
+                <button type="button" class="btn btn-sm btn-primary mb-2" disabled="@_busy" @onclick="ListarEmpresaAsync">
+                    GET Empresa (EmpresaID vacío, Include=0)
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-primary mb-2" disabled="@_busy" @onclick="ListarMonedaAsync">
+                    GET Empresa/MonedaTipo
+                </button>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-body">
+                <h2 class="h6">Producto</h2>
+                <button type="button" class="btn btn-sm btn-primary mb-2" disabled="@_busy" @onclick="ListarProductosAsync">
+                    GET Producto (PageSize=5)
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-primary mb-2" disabled="@_busy" @onclick="ListarMarcasAsync">
+                    GET Producto/Marca
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_ok ? "alert-success" : "alert-warning") mt-3 small">@_message</div>
+}
+
+@if (_jsonPreview is not null)
+{
+    <pre class="small bg-light border rounded p-2 mt-2" style="max-height:320px;overflow:auto">@_jsonPreview</pre>
+}
+
+@code {
+    private bool _busy;
+    private bool _ok;
+    private string? _message;
+    private string? _jsonPreview;
+
+    private async Task ListarEmpresaAsync() => await RunAsync(async () =>
+        await EmpresaApi.ListarEmpresaAsync(new WebAPI.Models.DrrApi.Requests.EmpresaRequest { Include = 0 }));
+
+    private async Task ListarMonedaAsync() => await RunAsync(async () =>
+        await EmpresaApi.ListarMonedaTipoAsync());
+
+    private async Task ListarProductosAsync() => await RunAsync(async () =>
+        await ProductoApi.ListarProductosAsync(new WebAPI.Models.DrrApi.Requests.ProductoRequest { PageNumber = 1, PageSize = 5 }));
+
+    private async Task ListarMarcasAsync() => await RunAsync(async () =>
+        await ProductoApi.ListarMarcasAsync());
+
+    private async Task RunAsync<T>(Func<Task<ApiResult<T>>> action)
+    {
+        _busy = true;
+        _message = null;
+        _jsonPreview = null;
+        try
+        {
+            var result = await action();
+            _ok = result.Success;
+            if (result.Success && result.Data is not null)
+            {
+                _message = "OK — objeto deserializado.";
+                _jsonPreview = System.Text.Json.JsonSerializer.Serialize(result.Data, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            }
+            else
+            {
+                _message = result.ErrorMessage ?? result.Raw?.UserMessage ?? "Error";
+                _jsonPreview = result.Raw?.FullResponseBody;
+            }
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
