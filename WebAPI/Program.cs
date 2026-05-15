@@ -30,6 +30,7 @@ builder.Services.AddScoped<IActivityLog, ActivityLogService>();
 builder.Services.AddScoped<IDrrAuthService, DrrAuthService>();
 builder.Services.AddScoped<IAuthSessionStore, AuthCookieSessionStore>();
 builder.Services.AddScoped<ActiveCompanyState>();
+builder.Services.AddScoped<ModalEscapeStack>();
 builder.Services.AddScoped<IJsonGridLayoutStore, JsonGridLayoutStore>();
 
 builder.Services.AddScoped<IDrrBearerTokenProvider, DrrBearerTokenProvider>();

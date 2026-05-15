@@ -19,16 +19,23 @@ else
     <div class="api-explorer-shell h-100">
         <div class="row g-1 flex-grow-1 min-h-0 h-100">
         <div class="col-md-4 d-flex flex-column min-h-0 api-explorer-sidebar">
-            <div class="d-flex gap-1 mb-1 flex-shrink-0">
-                <input class="form-control form-control-sm" @bind="_filterText" @bind:event="oninput" placeholder="Buscar…" />
-                <select class="form-select form-select-sm" style="max-width:7rem" @bind="_selectedTag">
-                    <option value="">Tag</option>
-                    @foreach (var t in _tags)
-                    {
-                        <option value="@t">@t</option>
-                    }
-                </select>
-            </div>
+            <DrrCollapsibleSection Title="Filtrar endpoints"
+                                   DefaultExpanded="true"
+                                   WrapperClass="border rounded overflow-hidden mb-1 flex-shrink-0"
+                                   BodyClass="p-2 border-top bg-white">
+                <ChildContent>
+                    <div class="d-flex gap-1">
+                        <input class="form-control form-control-sm" @bind="_filterText" @bind:event="oninput" placeholder="Buscar…" />
+                        <select class="form-select form-select-sm" style="max-width:7rem" @bind="_selectedTag">
+                            <option value="">Tag</option>
+                            @foreach (var t in _tags)
+                            {
+                                <option value="@t">@t</option>
+                            }
+                        </select>
+                    </div>
+                </ChildContent>
+            </DrrCollapsibleSection>
             <div class="list-group list-group-flush api-op-list border rounded flex-grow-1 min-h-0">
                 @foreach (var op in FilteredOperations())
                 {
@@ -61,26 +68,38 @@ else
 
                 <details class="small mb-1">
                     <summary class="user-select-none">Bearer manual (opcional)</summary>
-                    <input class="form-control form-control-sm font-monospace mt-1" @bind="_manualBearer"
-                           placeholder="Vacío = cookies de sesión" />
+                    <DrrSecretInput WrapperClass="mt-1" @bind-Value="_manualBearer"
+                                    InputClass="font-monospace"
+                                    Placeholder="Vacío = cookies de sesión" />
                 </details>
 
-                @if (_selected.Parameters.Any(p => p.In != "path"))
+                @{
+                    var queryParams = _selected.Parameters.Where(p => p.In != "path").ToList();
+                }
+                @if (queryParams.Count > 0)
                 {
-                    <div class="row g-1 mb-1">
-                        @foreach (var p in _selected.Parameters.Where(x => x.In != "path"))
-                        {
-                            <div class="col-6 col-lg-4">
-                                <label class="form-label api-label-compact mb-0" title="@p.Description">
-                                    @p.Name@(p.Required ? "*" : "")
-                                </label>
-                                <input class="form-control form-control-sm"
-                                       value="@GetParamValue(p.Name)"
-                                       @onchange="e => SetParamValue(p.Name, e.Value?.ToString())"
-                                       placeholder="" />
+                    <DrrCollapsibleSection @key="@_selected.DisplayKey"
+                                           Title="@GetQueryParamsTitle(queryParams.Count)"
+                                           DefaultExpanded="true"
+                                           WrapperClass="border rounded overflow-hidden mb-1"
+                                           BodyClass="p-2 border-top bg-white">
+                        <ChildContent>
+                            <div class="row g-1">
+                                @foreach (var p in queryParams)
+                                {
+                                    <div class="col-6 col-lg-4">
+                                        <label class="form-label api-label-compact mb-0" title="@p.Description">
+                                            @p.Name@(p.Required ? "*" : "")
+                                        </label>
+                                        <input class="form-control form-control-sm"
+                                               value="@GetParamValue(p.Name)"
+                                               @onchange="e => SetParamValue(p.Name, e.Value?.ToString())"
+                                               placeholder="" />
+                                    </div>
+                                }
                             </div>
-                        }
-                    </div>
+                        </ChildContent>
+                    </DrrCollapsibleSection>
                 }
 
                 @if (_selected.HasRequestBody)
@@ -136,7 +155,7 @@ else
     private SwaggerOperationInfo? _selected;
     private readonly Dictionary<string, string> _paramValues = new(StringComparer.OrdinalIgnoreCase);
     private string _bodyJson = "{}";
-    private string? _manualBearer;
+    private string _manualBearer = "";
     private DrrApiOperationResult? _lastResult;
     private bool _executing;
     private ElementReference _responseAnchor;
@@ -170,6 +189,32 @@ else
         {
             _loading = false;
         }
+
+        if (_selected is null && _operations.Count > 0)
+            await ApplyDefaultProductoSelectionAsync();
+    }
+
+    private async Task ApplyDefaultProductoSelectionAsync()
+    {
+        var productoTag = _tags.FirstOrDefault(t =>
+            string.Equals(t, "Producto", StringComparison.OrdinalIgnoreCase))
+            ?? _tags.FirstOrDefault(t =>
+                t.Contains("producto", StringComparison.OrdinalIgnoreCase));
+
+        if (!string.IsNullOrEmpty(productoTag))
+            _selectedTag = productoTag;
+
+        var op = _operations.FirstOrDefault(o =>
+                string.Equals(o.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(o.Path, "/Producto", StringComparison.OrdinalIgnoreCase))
+            ?? _operations.FirstOrDefault(o =>
+                productoTag is not null &&
+                string.Equals(o.Tag, productoTag, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(o.Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+                o.Path.Contains("Producto", StringComparison.OrdinalIgnoreCase));
+
+        if (op is not null)
+            await SelectOperationAsync(op);
     }
 
     private IEnumerable<SwaggerOperationInfo> FilteredOperations()
@@ -227,6 +272,9 @@ else
             return false;
         return !string.Equals(value.Trim(), "null", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static string GetQueryParamsTitle(int count) =>
+        count == 1 ? "Parámetro de consulta (filtro)" : $"Parámetros de consulta ({count} filtros)";
 
     private async Task ExecuteAsync()
     {

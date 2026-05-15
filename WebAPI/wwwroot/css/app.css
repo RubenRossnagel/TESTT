@@ -189,12 +189,36 @@ code {
     background: #f8f9fa;
 }
 
+.api-collapsible-toggle:hover {
+    background-color: rgba(0, 0, 0, 0.04);
+}
+
+.api-collapsible-toggle:focus {
+    box-shadow: none;
+}
+
 .api-response-panel-toggle {
     cursor: pointer;
 }
 
 .api-response-panel-toggle:hover {
     background-color: #e9ecef !important;
+}
+
+.api-response-panel-actions .api-response-action-compact {
+    line-height: 1;
+    min-width: 1.5rem;
+    text-decoration: none;
+}
+
+.api-response-panel-actions .api-response-action-compact:hover {
+    text-decoration: none;
+    opacity: 0.85;
+}
+
+.api-secret-toggle {
+    padding-left: 0.45rem;
+    padding-right: 0.45rem;
 }
 
 .api-response-panel .api-response-inline-pre {

@@ -1,5 +1,6 @@
 @* Modal reutilizable (Bootstrap). Controlado por IsOpen y OnClose. *@
 @inject ActiveCompanyState CompanyState
+@inject ModalEscapeStack EscapeStack
 @implements IDisposable
 
 @if (IsOpen)
@@ -46,14 +47,38 @@
     [Parameter] public RenderFragment? Footer { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public bool CloseOnBackdrop { get; set; } = true;
+    [Parameter] public bool CloseOnEscape { get; set; } = true;
+
+    private readonly Guid _escapeId = Guid.NewGuid();
+    private bool _wasOpen;
 
     protected override void OnInitialized() => CompanyState.Changed += OnCompanyChanged;
 
+    protected override void OnParametersSet() => SyncEscapeRegistration();
+
     private void OnCompanyChanged() => InvokeAsync(StateHasChanged);
 
-    public void Dispose() => CompanyState.Changed -= OnCompanyChanged;
+    public void Dispose()
+    {
+        CompanyState.Changed -= OnCompanyChanged;
+        EscapeStack.Unregister(_escapeId);
+    }
 
-    private async Task CloseAsync() => await OnClose.InvokeAsync();
+    private void SyncEscapeRegistration()
+    {
+        if (IsOpen && CloseOnEscape && !_wasOpen)
+            EscapeStack.Register(_escapeId, CloseAsync);
+        else if ((!IsOpen || !CloseOnEscape) && _wasOpen)
+            EscapeStack.Unregister(_escapeId);
+        _wasOpen = IsOpen && CloseOnEscape;
+    }
+
+    private async Task CloseAsync()
+    {
+        EscapeStack.Unregister(_escapeId);
+        _wasOpen = false;
+        await OnClose.InvokeAsync();
+    }
 
     private async Task OnBackdropClick()
     {

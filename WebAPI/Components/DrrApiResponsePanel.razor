@@ -7,13 +7,20 @@
                 class="api-response-panel-toggle w-100 d-flex align-items-center gap-2 py-2 px-2 border-0 bg-light text-start"
                 @onclick="ToggleExpanded"
                 aria-expanded="@_expanded">
-            <i class="bi @(_expanded ? "bi-chevron-down" : "bi-chevron-right") text-muted"></i>
-            <span class="small fw-semibold flex-grow-1">@_sectionTitle</span>
+            <i class="bi @(_expanded ? "bi-chevron-down" : "bi-chevron-right") text-muted flex-shrink-0"></i>
+            <span class="small fw-semibold flex-grow-1 text-truncate">@_sectionTitle</span>
             @if (Result.HttpStatus is int hs)
             {
-                <span class="badge @StatusBadgeClass(hs)">HTTP @hs</span>
+                <span class="badge @StatusBadgeClass(hs) flex-shrink-0">HTTP @hs</span>
             }
-            <span class="small text-muted d-none d-sm-inline">@(_expanded ? "Ocultar" : "Mostrar")</span>
+            @if (!_expanded && HasResponseContent)
+            {
+                <span class="api-response-panel-actions d-flex align-items-center gap-1 flex-shrink-0"
+                      @onclick:stopPropagation="true">
+                    @RenderActionButtons(compact: true)
+                </span>
+            }
+            <span class="small text-muted d-none d-md-inline flex-shrink-0">@(_expanded ? "Ocultar" : "Mostrar")</span>
         </button>
 
         @if (_expanded)
@@ -44,18 +51,7 @@
                         <p class="mb-2 small text-muted">Sin cuerpo; puede copiar estado HTTP y cabeceras.</p>
                     }
                     <div class="d-flex flex-wrap gap-1 align-items-center">
-                        <button type="button" class="btn btn-outline-primary btn-sm" @onclick="OpenPreviewModal" disabled="@string.IsNullOrEmpty(_displayBody)">
-                            <i class="bi bi-eye"></i> Previsualizar
-                        </button>
-                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="CopyAsync">
-                            <i class="bi bi-clipboard"></i> @(_copied ? "Copiado" : "Copiar respuesta")
-                        </button>
-                        @if (ShowGridButton && !string.IsNullOrEmpty(Result.FullResponseBody))
-                        {
-                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="OpenGridModal">
-                                <i class="bi bi-table"></i> Ver en grilla
-                            </button>
-                        }
+                        @RenderActionButtons(compact: false)
                     </div>
                 }
             </div>
@@ -109,7 +105,6 @@
         if (!HasResponseContent)
             _copied = false;
 
-        // Nueva respuesta → volver a expandir si DefaultExpanded.
         var key = Result is null ? null : $"{Result.HttpStatus}|{Result.FullResponseBody?.Length}|{Result.UserMessage}";
         if (key != _lastResultKey)
         {
@@ -136,6 +131,46 @@
         >= 400 and < 500 => "text-bg-warning",
         >= 500 => "text-bg-danger",
         _ => "text-bg-secondary"
+    };
+
+    private RenderFragment RenderActionButtons(bool compact) => builder =>
+    {
+        var seq = 0;
+        var previewDisabled = string.IsNullOrEmpty(_displayBody);
+
+        void AddButton(string title, string icon, string btnClass, EventCallback onClick, bool disabled = false)
+        {
+            builder.OpenElement(seq++, "button");
+            builder.AddAttribute(seq++, "type", "button");
+            builder.AddAttribute(seq++, "class", compact
+                ? $"btn btn-link btn-sm p-0 api-response-action-compact {btnClass}"
+                : $"btn btn-outline-{btnClass} btn-sm");
+            builder.AddAttribute(seq++, "title", title);
+            builder.AddAttribute(seq++, "disabled", disabled);
+            builder.AddAttribute(seq++, "onclick", onClick);
+            builder.OpenElement(seq++, "i");
+            builder.AddAttribute(seq++, "class", $"bi {icon}");
+            builder.CloseElement();
+            if (!compact)
+            {
+                builder.AddContent(seq++, " ");
+                builder.AddContent(seq++, title);
+            }
+            builder.CloseElement();
+        }
+
+        AddButton("Previsualizar", "bi-eye", compact ? "text-primary" : "primary",
+            EventCallback.Factory.Create(this, OpenPreviewModal), previewDisabled);
+
+        var copyLabel = _copied ? "Copiado" : "Copiar respuesta";
+        AddButton(copyLabel, "bi-clipboard", compact ? "text-secondary" : "secondary",
+            EventCallback.Factory.Create(this, CopyAsync));
+
+        if (ShowGridButton && !string.IsNullOrEmpty(Result?.FullResponseBody))
+        {
+            AddButton("Ver en grilla", "bi-table", compact ? "text-secondary" : "secondary",
+                EventCallback.Factory.Create(this, OpenGridModal));
+        }
     };
 
     private void OpenPreviewModal() => _previewOpen = true;

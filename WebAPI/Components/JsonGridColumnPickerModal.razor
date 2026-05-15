@@ -1,4 +1,6 @@
 @* Modal flotante: visibilidad y orden de columnas de la grilla JSON. *@
+@inject ModalEscapeStack EscapeStack
+@implements IDisposable
 
 @if (IsOpen && Columns.Count > 0)
 {
@@ -48,6 +50,22 @@
         new Dictionary<string, TabularColumnMeta>();
 
     private string? _dragColumn;
+    private readonly Guid _escapeId = Guid.NewGuid();
+    private bool _wasOpen;
+
+    protected override void OnParametersSet() => SyncEscapeRegistration();
+
+    public void Dispose() => EscapeStack.Unregister(_escapeId);
+
+    private void SyncEscapeRegistration()
+    {
+        var open = IsOpen && Columns.Count > 0;
+        if (open && !_wasOpen)
+            EscapeStack.Register(_escapeId, CloseAsync);
+        else if (!open && _wasOpen)
+            EscapeStack.Unregister(_escapeId);
+        _wasOpen = open;
+    }
 
     private bool IsVisible(string col) =>
         Visible.TryGetValue(col, out var v) && v;
@@ -92,6 +110,8 @@
 
     private async Task CloseAsync()
     {
+        EscapeStack.Unregister(_escapeId);
+        _wasOpen = false;
         await ApplyToParentAsync(persist: true);
         await OnClose.InvokeAsync();
     }

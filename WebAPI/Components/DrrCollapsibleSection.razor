@@ -1,0 +1,41 @@
+@* Sección colapsable (cabecera clickeable + cuerpo). *@
+
+<div class="api-collapsible @WrapperClass">
+    <div class="api-collapsible-header d-flex align-items-center gap-1 border-bottom-0 @HeaderClass">
+        <button type="button"
+                class="api-collapsible-toggle btn btn-link btn-sm text-decoration-none text-body flex-grow-1 d-flex align-items-center gap-2 py-1 px-2 text-start"
+                @onclick="Toggle"
+                aria-expanded="@_expanded">
+            <i class="bi @(_expanded ? "bi-chevron-down" : "bi-chevron-right") text-muted flex-shrink-0"></i>
+            <span class="small fw-semibold text-truncate">@Title</span>
+        </button>
+        @if (HeaderActions is not null)
+        {
+            <div class="flex-shrink-0 pe-1" @onclick:stopPropagation="true">
+                @HeaderActions
+            </div>
+        }
+    </div>
+    @if (_expanded)
+    {
+        <div class="api-collapsible-body @BodyClass">
+            @ChildContent
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? HeaderActions { get; set; }
+    [Parameter] public bool DefaultExpanded { get; set; } = true;
+    [Parameter] public string WrapperClass { get; set; } = "border rounded overflow-hidden";
+    [Parameter] public string HeaderClass { get; set; } = "bg-light border-bottom";
+    [Parameter] public string BodyClass { get; set; } = "p-2 border-top";
+
+    private bool _expanded;
+
+    protected override void OnInitialized() => _expanded = DefaultExpanded;
+
+    private void Toggle() => _expanded = !_expanded;
+}

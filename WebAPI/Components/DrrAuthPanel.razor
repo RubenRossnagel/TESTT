@@ -6,21 +6,22 @@
 
 <div class="row g-2 api-auth-compact">
     <div class="col-lg-6 d-flex flex-column">
-        <div class="card border">
-            <div class="card-header py-1 px-2 small fw-semibold d-flex justify-content-between align-items-center">
-                <span>1 — DeveloperToken</span>
+        <DrrCollapsibleSection @key="@($"dev-{(_developerToken is not null)}")"
+                               Title="1 — DeveloperToken"
+                               DefaultExpanded="@(_developerToken is null)"
+                               WrapperClass="border rounded overflow-hidden bg-white">
+            <HeaderActions>
                 @if (_developerToken is not null)
                 {
                     <button type="button" class="btn btn-link btn-sm py-0 text-danger"
                             disabled="@_busyDev" @onclick="OnLogoutDeveloperAsync">Cerrar sesión</button>
                 }
-            </div>
-            <div class="card-body p-2">
+            </HeaderActions>
+            <ChildContent>
                 <div class="row g-1">
                     <div class="col-12">
                         <label class="api-label-compact">Company token</label>
-                        <input class="form-control form-control-sm" type="password"
-                               autocomplete="off" @bind="_companyToken" @bind:event="oninput" />
+                        <DrrSecretInput @bind-Value="_companyToken" />
                     </div>
                     <div class="col-6">
                         <label class="api-label-compact">Usuario dev</label>
@@ -28,8 +29,7 @@
                     </div>
                     <div class="col-6">
                         <label class="api-label-compact">Contraseña</label>
-                        <input class="form-control form-control-sm" type="password"
-                               autocomplete="current-password" @bind="_devPwd" @bind:event="oninput" />
+                        <DrrSecretInput @bind-Value="_devPwd" Autocomplete="current-password" />
                     </div>
                 </div>
                 <button type="button" class="btn btn-primary btn-sm mt-2" disabled="@_busyDev" @onclick="OnDeveloperLoginAsync">
@@ -39,8 +39,8 @@
                 {
                     <p class="small mb-0 mt-1 @(_devOk ? "text-success" : "text-danger")">@_devMessage</p>
                 }
-            </div>
-        </div>
+            </ChildContent>
+        </DrrCollapsibleSection>
         @if (_devAuthResult is not null)
         {
             <div class="mt-2">
@@ -51,16 +51,18 @@
         }
     </div>
     <div class="col-lg-6 d-flex flex-column">
-        <div class="card border @(_developerToken is null ? "opacity-75" : "")">
-            <div class="card-header py-1 px-2 small fw-semibold d-flex justify-content-between align-items-center">
-                <span>2 — UserToken</span>
+        <DrrCollapsibleSection @key="@($"user-{(_userToken is not null)}")"
+                               Title="2 — UserToken"
+                               DefaultExpanded="@(_userToken is null)"
+                               WrapperClass="@UserTokenWrapperClass">
+            <HeaderActions>
                 @if (_userToken is not null)
                 {
                     <button type="button" class="btn btn-link btn-sm py-0 text-danger"
                             disabled="@_busyUser" @onclick="OnLogoutUserAsync">Cerrar sesión</button>
                 }
-            </div>
-            <div class="card-body p-2">
+            </HeaderActions>
+            <ChildContent>
                 <div class="row g-1">
                     <div class="col-6">
                         <label class="api-label-compact">Usuario API</label>
@@ -69,8 +71,7 @@
                     </div>
                     <div class="col-6">
                         <label class="api-label-compact">Contraseña</label>
-                        <input class="form-control form-control-sm" type="password"
-                               disabled="@(_developerToken is null)" @bind="_apiPwd" @bind:event="oninput" />
+                        <DrrSecretInput @bind-Value="_apiPwd" Disabled="@(_developerToken is null)" />
                     </div>
                 </div>
                 <button type="button" class="btn btn-primary btn-sm mt-2"
@@ -81,8 +82,8 @@
                 {
                     <p class="small mb-0 mt-1 @(_userOk ? "text-success" : "text-danger")">@_userMessage</p>
                 }
-            </div>
-        </div>
+            </ChildContent>
+        </DrrCollapsibleSection>
         @if (_userAuthResult is not null)
         {
             <div class="mt-2">
@@ -99,6 +100,9 @@
     [Parameter] public EventCallback<bool> OnAuthenticationChanged { get; set; }
 
     public bool IsFullyAuthenticated => !string.IsNullOrEmpty(_developerToken) && !string.IsNullOrEmpty(_userToken);
+
+    private string UserTokenWrapperClass =>
+        "border rounded overflow-hidden bg-white" + (_developerToken is null ? " opacity-75" : "");
 
     private string _companyToken = "";
     private string _devUser = "";

@@ -1,0 +1,33 @@
+@* Registra listener document.keydown para cerrar modales con Escape. *@
+@inject IJSRuntime Js
+@inject ModalEscapeStack EscapeStack
+@implements IAsyncDisposable
+
+@code {
+    private DotNetObjectReference<ModalEscapeHost>? _dotNetRef;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        _dotNetRef = DotNetObjectReference.Create(this);
+        await Js.InvokeVoidAsync("drrModalEscape.register", _dotNetRef);
+    }
+
+    [JSInvokable]
+    public Task OnEscapeKey() => EscapeStack.TryCloseTopAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await Js.InvokeVoidAsync("drrModalEscape.unregister");
+        }
+        catch
+        {
+            // ignorar si JS no está disponible al descargar
+        }
+        _dotNetRef?.Dispose();
+    }
+}
