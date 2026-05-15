@@ -1,453 +1,703 @@
 # Lógica del código — Cliente Blazor WebAssembly API DRR
 
-Documento orientado a entender **cómo está armada la aplicación**, **qué hace cada pieza** y **cómo fluyen los datos** de punta a punta. Sirve como guion para un video explicativo o para onboarding técnico.
+**Propósito de este documento:** explicar **toda** la arquitectura y el comportamiento del proyecto para que otra persona (o una IA como Google Notebook) pueda generar un **video explicativo** del código sin leer cada archivo por separado.
+
+**Proyecto:** `WebAPI` (carpeta `WebAPI/` dentro del repositorio).  
+**Stack:** Blazor WebAssembly, .NET 10, Bootstrap 5, JavaScript interop mínimo.  
+**API consumida:** DRR en Azure (`DrrApi:BaseUrl` en `appsettings.json`).
 
 ---
 
-## 1. Qué es esta aplicación
+## Índice
 
-Es un **cliente web** (Blazor WebAssembly) que corre en el navegador del usuario. No es el servidor de la API DRR: **consume** la API publicada en Azure (`drrsystemas4.azurewebsites.net` por defecto).
+1. [Visión general](#1-visión-general)
+2. [Estructura de carpetas y archivos](#2-estructura-de-carpetas-y-archivos)
+3. [Arranque y inyección de dependencias](#3-arranque-y-inyección-de-dependencias)
+4. [Navegación y páginas](#4-navegación-y-páginas)
+5. [Pantalla principal y flujo de usuario](#5-pantalla-principal-y-flujo-de-usuario)
+6. [Autenticación (UI + servicios + cookies)](#6-autenticación-ui--servicios--cookies)
+7. [Cliente HTTP y modos Bearer](#7-cliente-http-y-modos-bearer)
+8. [Catálogo OpenAPI (Swagger)](#8-catálogo-openapi-swagger)
+9. [Explorador de operaciones](#9-explorador-de-operaciones)
+10. [Panel de respuesta HTTP](#10-panel-de-respuesta-http)
+11. [Grilla JSON tabular](#11-grilla-json-tabular)
+12. [Modales y tecla Escape](#12-modales-y-tecla-escape)
+13. [Secciones colapsables](#13-secciones-colapsables)
+14. [Campos secretos (DrrSecretInput)](#14-campos-secretos-drrsecretinput)
+15. [Registro de actividad (sin enlace en UI)](#15-registro-de-actividad-sin-enlace-en-ui)
+16. [Infrastructure y modelos](#16-infrastructure-y-modelos)
+17. [JavaScript y persistencia en el navegador](#17-javascript-y-persistencia-en-el-navegador)
+18. [Estilos CSS](#18-estilos-css)
+19. [Diagramas de secuencia](#19-diagramas-de-secuencia)
+20. [Guion sugerido para video (10–15 min)](#20-guion-sugerido-para-video-1015-min)
+21. [Índice alfabético de archivos](#21-índice-alfabético-de-archivos)
 
-Responsabilidades principales:
+---
 
-1. **Autenticación en dos pasos** (Company token → DeveloperToken → UserToken).
-2. **Persistir la sesión** en cookies del navegador para no repetir login en cada visita.
-3. **Explorar y ejecutar** cualquier endpoint descrito en OpenAPI/Swagger.
-4. **Visualizar respuestas** (texto, JSON formateado, tabla paginada).
-5. **Registrar actividad** local (éxitos, advertencias, errores) sin exponer secretos en claro en el log.
+## 1. Visión general
+
+### Qué hace la aplicación
+
+Es un **cliente web** que corre **enteramente en el navegador** (WebAssembly). No hospeda la API de negocio: solo la **consume**.
 
 ```mermaid
-flowchart TB
-    subgraph Browser["Navegador (Blazor WASM)"]
-        UI[Páginas y componentes Razor]
-        Cookies[drrAuthCookies.js + localStorage]
-        UI --> Cookies
+flowchart LR
+    subgraph Browser["Navegador"]
+        WASM[Blazor WASM]
+        UI[Componentes Razor]
+        JS[JS: cookies, localStorage, Escape]
+        WASM --> UI
+        WASM --> JS
     end
-    subgraph Azure["API DRR (Azure)"]
-        Auth["/Auth/TokenDeveloper, TokenUser"]
-        Biz["/Empresa, /Producto, …"]
+    subgraph Azure["Servidor DRR"]
+        AUTH["/Auth/TokenDeveloper, TokenUser"]
+        API["/Producto, /Empresa, …"]
     end
-    UI -->|HttpClient DrrApi| Auth
-    UI -->|Bearer desde cookies| Biz
+    UI -->|HttpClient DrrApi| AUTH
+    UI -->|Bearer desde cookies| API
 ```
 
----
+### Cinco pilares funcionales
 
-## 2. Estructura de carpetas (mapa mental)
-
-| Carpeta / archivo | Rol |
-|-------------------|-----|
-| `Program.cs` | Registro de servicios DI, HttpClient nombrado `DrrApi`, arranque WASM |
-| `Pages/` | Rutas: `Home.razor` (principal), `Actividad.razor`, redirecciones |
-| `Components/` | UI reutilizable: login, modales, explorador, grilla, respuestas |
-| `Services/` | Lógica de negocio HTTP: auth, cliente API, catálogo Swagger, cookies |
-| `Infrastructure/` | Utilidades puras: parseo JSON tabular, formateo respuestas, query string |
-| `Models/` | DTOs, resultados de operación, preferencias de grilla |
-| `wwwroot/` | Estáticos: `appsettings.json`, `swagger.json`, CSS, JS interop |
-| `Configuration/` | `DrrApiOptions` (BaseUrl) |
+| # | Pilar | Descripción breve |
+|---|--------|-------------------|
+| 1 | **Auth en 2 pasos** | Company → DeveloperToken → UserToken |
+| 2 | **Sesión persistente** | Cookies en el navegador (`drrAuthCookies.js`) |
+| 3 | **Explorador Swagger** | Lista y ejecuta cualquier endpoint del JSON embebido |
+| 4 | **Visualización** | JSON formateado, tabla paginada, copiar al portapapeles |
+| 5 | **Log interno** | `ActivityLogService` (localStorage); sin botón en la UI actual |
 
 ---
 
-## 3. Arranque: `Program.cs`
+## 2. Estructura de carpetas y archivos
 
-Al iniciar la app WASM:
+```
+WebAPI/
+├── Program.cs                 # DI, HttpClients, arranque WASM
+├── App.razor                  # Router
+├── _Imports.razor             # Usings globales Razor
+├── Pages/
+│   ├── Home.razor             # Ruta / — pantalla principal
+│   ├── Actividad.razor        # /actividad — log (URL directa)
+│   ├── ApiTipadas.razor       # Pruebas servicios tipados
+│   ├── Login.razor            # Redirección a /
+│   └── ApiExplorer.razor      # Redirección a /
+├── Layout/
+│   └── MainLayout.razor       # Layout + ModalEscapeHost
+├── Components/                # UI reutilizable (ver tabla abajo)
+├── Services/                  # Lógica HTTP, auth, catálogo, estado
+├── Infrastructure/            # Utilidades puras (JSON, query string)
+├── Models/                    # DTOs y resultados
+├── Configuration/
+│   └── DrrApiOptions.cs       # BaseUrl
+├── Helpers/
+│   └── HttpMethodStyle.cs     # Colores de métodos HTTP
+└── wwwroot/
+    ├── appsettings.json
+    ├── swagger/v1/swagger.json
+    ├── css/app.css
+    └── js/                    # drrAuthCookies, drrJsonGrid, drrModalEscape
+```
 
-1. Se monta la raíz en `#app` (`App.razor` → `Router`).
-2. Se lee configuración: `DrrApi:BaseUrl` desde `wwwroot/appsettings.json`.
-3. Se registran servicios **scoped** (una instancia por “sesión” de usuario en el tab):
+### Tabla de componentes Razor
 
-| Servicio | Implementación | Función |
-|----------|----------------|---------|
-| `IAuthSessionStore` | `AuthCookieSessionStore` | Leer/escribir tokens en cookies vía JS |
-| `IDrrAuthService` | `DrrAuthService` | POST a Auth/TokenDeveloper y TokenUser |
-| `IDrrBearerTokenProvider` | `DrrBearerTokenProvider` | Resolver qué Bearer usar según modo |
-| `IDrrApiClient` | `DrrApiClient` | Ejecutar cualquier llamada HTTP a DRR |
-| `ISwaggerCatalogService` | `SwaggerCatalogService` | Parsear `swagger.json` embebido |
-| `IJsonGridLayoutStore` | `JsonGridLayoutStore` | Persistir layout de grilla en localStorage |
-| `ActiveCompanyState` | (clase simple) | Nombre visible de empresa en UI |
-| `IActivityLog` | `ActivityLogService` | Log en memoria + persistencia local |
-
-El `HttpClient` llamado **`DrrApi`** tiene `BaseAddress` apuntando al servidor DRR (no al origen del WASM). Las peticiones de negocio salen siempre por ahí.
+| Archivo | Responsabilidad |
+|---------|-----------------|
+| `DrrAuthPanel.razor` | Login developer + user, colapsable |
+| `DrrCollapsibleSection.razor` | Sección genérica expandir/colapsar |
+| `DrrSecretInput.razor` | Input password con botón ojo |
+| `DrrModal.razor` | Modal Bootstrap + empresa + Escape |
+| `ModalEscapeHost.razor` | Puente JS ↔ `ModalEscapeStack` |
+| `ApiOperationsExplorer.razor` | Explorador completo |
+| `HttpMethodBadge.razor` | Badge GET/POST/… con color |
+| `DrrApiResponsePanel.razor` | Respuesta HTTP colapsable |
+| `JsonDataGridModal.razor` | Grilla fullscreen |
+| `JsonGridColumnPickerModal.razor` | Configurar columnas |
+| `JsonResponsePreviewModal.razor` | Vista previa JSON |
+| `ApiHttpResponsePanel.razor` | (legacy/auxiliar si se usa) |
 
 ---
 
-## 4. Navegación y pantalla principal
+## 3. Arranque y inyección de dependencias
+
+### `Program.cs` — línea por línea (concepto)
+
+1. `WebAssemblyHostBuilder.CreateDefault` — host WASM.
+2. `RootComponents.Add<App>("#app")` — monta la app en `index.html`.
+3. `Configure<DrrApiOptions>` — lee `DrrApi` de `appsettings.json`.
+4. **HttpClient default** — `BaseAddress` = origen del WASM (estáticos, swagger).
+5. **HttpClient `"DrrApi"`** — `BaseAddress` = URL Azure (API real).
+6. Registro **scoped** de todos los servicios (una instancia por “sesión” de pestaña).
+
+### Servicios registrados
+
+| Tipo | Clase | Rol |
+|------|-------|-----|
+| `IAuthSessionStore` | `AuthCookieSessionStore` | Cookies de tokens |
+| `IDrrAuthService` | `DrrAuthService` | POST login |
+| `IDrrBearerTokenProvider` | `DrrBearerTokenProvider` | Armar Bearer según modo |
+| `IDrrApiClient` | `DrrApiClient` | HTTP genérico + log |
+| `ISwaggerCatalogService` | `SwaggerCatalogService` | Parsear OpenAPI |
+| `IJsonGridLayoutStore` | `JsonGridLayoutStore` | Layout grilla |
+| `IActivityLog` | `ActivityLogService` | Log local |
+| `IEmpresaApiService` | `EmpresaApiService` | GET tipados empresa |
+| `IProductoApiService` | `ProductoApiService` | GET tipados producto |
+| — | `ActiveCompanyState` | Nombre empresa en UI |
+| — | `ModalEscapeStack` | Pila modales para Escape |
+
+**Importante:** la UI **nunca** crea `HttpClient` manualmente; siempre inyecta servicios.
+
+---
+
+## 4. Navegación y páginas
 
 ### `App.razor`
 
-Router estándar de Blazor: cada `@page` en `Pages/` define una ruta.
+Router estándar Blazor → `RouteView` + `MainLayout`.
 
-### `Pages/Home.razor` (`/`)
+### Rutas
 
-Orquesta la experiencia principal:
+| Ruta | Comportamiento |
+|------|----------------|
+| `/` | `Home.razor` — única pantalla de producto |
+| `/actividad` | Lista log (`IActivityLog`); **no hay enlace** en Home |
+| `/api-tipadas` | Demos de `EmpresaApiService` / `ProductoApiService` |
+| `/login`, `/explorador-api` | Redirigen a `/` |
 
-1. Muestra **banner de empresa activa** si `ActiveCompanyState.DisplayName` tiene valor (parseado del JSON de login).
-2. Renderiza **`DrrAuthPanel`** (login en dos columnas).
-3. Si `OnAuthenticationChanged` indica sesión completa → mensaje verde + botón **Ver operaciones API**.
-4. Abre **`DrrModal`** con **`ApiOperationsExplorer`** dentro.
+### `MainLayout.razor`
 
-La empresa activa se actualiza cuando el login devuelve JSON con nombre de compañía (`AuthResponseJsonParser`).
-
-### Rutas auxiliares
-
-- `/actividad` — lista el log de `IActivityLog`.
-- `/login`, `/explorador-api` — redirigen a `/`.
-- `/api-tipadas` — prueba servicios C# tipados (`EmpresaApiService`, `ProductoApiService`).
+- Contenedor Bootstrap mínimo (sin menú).
+- Incluye `<ModalEscapeHost />` (listener Escape global).
 
 ---
 
-## 5. Autenticación: flujo completo
+## 5. Pantalla principal y flujo de usuario
 
-### 5.1 UI — `DrrAuthPanel.razor`
+### `Pages/Home.razor`
 
-Dos tarjetas en paralelo:
+**Estado local:**
 
-| Paso | Entrada usuario | Acción | Resultado |
-|------|-----------------|--------|-----------|
-| 1 | Company token, usuario dev, contraseña | `OnDeveloperLoginAsync` | `DeveloperToken` en memoria + cookies |
-| 2 | Usuario API, contraseña | `OnUserLoginAsync` | `UserToken` en memoria + cookies |
+- `_isAuthenticated` — ambos tokens listos.
+- `_opsModalOpen` — modal explorador abierto/cerrado.
+- `_explorer` — referencia a `ApiOperationsExplorer` para `RefreshCatalogAsync`.
 
-Campos sensibles usan **`DrrSecretInput`**: alterna `password` / `text` con icono de ojo.
+**Secuencia visual:**
 
-Tras cada login exitoso:
+1. Si hay `CompanyState.DisplayName` → banner azul “Empresa activa”.
+2. Título “Cliente API DRR”.
+3. `DrrAuthPanel` → `OnAuthenticationChanged`.
+4. Si autenticado → texto verde + botón “Ver operaciones API”.
+5. `DrrModal` con `ApiOperationsExplorer` cuando `_opsModalOpen`.
 
-- Se guarda snapshot en cookies (`PersistSessionAsync`).
-- Se muestra **`DrrApiResponsePanel`** con la respuesta HTTP del auth (sin botón de grilla).
-- Se parsea nombre de empresa del JSON si existe.
+**Al abrir el modal:** `RefreshCatalogAsync()` recarga catálogo Swagger si hace falta.
 
-**Cerrar sesión:**
+**Query `?ops=1`:** abre el modal al cargar (deep link simple).
 
-- Usuario: solo borra UserToken (`ClearUserSessionAsync`).
-- Developer: borra todo el stack de tokens (`ClearDeveloperSessionAsync`).
+---
 
-### 5.2 Servicio — `DrrAuthService.cs`
+## 6. Autenticación (UI + servicios + cookies)
 
-- **TokenDeveloper:** `POST Auth/TokenDeveloper` con header `Authorization: Bearer {companyToken}` y body `{ user, pwd }`.
-- **TokenUser:** `POST Auth/TokenUser` con header `Authorization: Bearer {developerToken}` y mismo body.
+### 6.1 UI — `DrrAuthPanel.razor`
 
-`TokenResponseReader` extrae el token del JSON de respuesta. Los errores HTTP se traducen a `AuthOperationResult` con mensaje legible.
+Dos columnas (`col-lg-6`), cada una con `DrrCollapsibleSection`:
 
-### 5.3 Persistencia — `AuthCookieSessionStore` + `drrAuthCookies.js`
+| Sección | Campos | Botón | Colapsado por defecto si… |
+|---------|--------|-------|---------------------------|
+| 1 — DeveloperToken | Company token, usuario dev, contraseña | Obtener DeveloperToken | Ya hay `_developerToken` |
+| 2 — UserToken | Usuario API, contraseña | Obtener UserToken | Ya hay `_userToken` |
 
-Claves de cookie (prefijo `DrrWeb_`):
+**`@key` en collapsible:** fuerza re-mount al cambiar estado de token para aplicar `DefaultExpanded` correcto tras cookies.
 
-- Company token, Developer token, User token
-- Nombres de usuario dev/API
-- Nombre de empresa para mostrar
+**HeaderActions:** botón “Cerrar sesión” (visible aunque colapsado).
 
-El JS trocea valores largos en varias cookies (límite del navegador ~4 KB). Blazor invoca `drrAuthCookies.get/set/remove` vía `IJSRuntime`.
+**Tras cada login:**
 
-Al cargar la página, `RestoreSessionFromCookiesAsync` rellena los campos y habilita el explorador si ambos tokens existen.
+- `PersistSessionAsync()` → cookies.
+- `DrrApiResponsePanel` con respuesta (sin grilla).
+- `AuthResponseJsonParser.TryParseCompanyName` → `ActiveCompanyState`.
 
-### 5.4 Bearer en llamadas de negocio — `DrrBearerTokenProvider.cs`
+**Logout developer:** `ClearDeveloperSessionAsync` — borra company, dev, user, nombres.  
+**Logout user:** `ClearUserSessionAsync` — solo user y nombre API.
 
-Según `DrrApiAuthMode` del endpoint (inferido del Swagger):
+### 6.2 `DrrAuthService.cs`
 
-| Modo | Header Authorization |
-|------|----------------------|
-| `None` | Sin header |
+| Método | HTTP | Authorization header | Body |
+|--------|------|----------------------|------|
+| `RequestDeveloperTokenAsync` | POST `Auth/TokenDeveloper` | Bearer company | `{ user, pwd }` |
+| `RequestUserTokenAsync` | POST `Auth/TokenUser` | Bearer developer | `{ user, pwd }` |
+
+`TokenResponseReader` extrae token del JSON. Errores → `AuthOperationResult` con mensaje UI.
+
+### 6.3 `AuthCookieSessionStore.cs` + `drrAuthCookies.js`
+
+**Claves (`DrrWeb_`):**
+
+- `devTok`, `userTok`, company, nombres de usuario, nombre empresa display.
+
+**Troceo:** valores > ~3,2 KB en Base64 se parten en varias cookies (`__n`, `__0`, …).
+
+**Blazor:** `IJSRuntime` → `drrAuthCookies.get/set/remove`.
+
+### 6.4 `DrrBearerTokenProvider.cs` + `DrrApiAuthMode`
+
+| Modo | Bearer enviado |
+|------|----------------|
+| `None` | (sin header) |
 | `Company` | Company token |
 | `Developer` | Developer token |
-| `DeveloperUser` | `{DeveloperToken}.{UserToken}` |
-| `App` | Mensaje: requiere token de app manual |
+| `DeveloperUser` | `{dev}.{user}` |
+| `App` | Error UI: requiere token app manual |
 
-Si falta un token, `DrrApiClient` devuelve resultado fallido **sin** llamar a la red (mensaje claro al usuario).
-
----
-
-## 6. Cliente HTTP central — `DrrApiClient.cs`
-
-Toda llamada API (explorador o servicios tipados) pasa por aquí.
-
-**Pasos internos (`SendInternalAsync`):**
-
-1. Arma path relativo + query (`QueryStringBuilder` — omite vacíos y el literal `"null"`).
-2. Resuelve Bearer (`IDrrBearerTokenProvider` o **Bearer manual** del explorador).
-3. Opcional: header `Idempotency-Key` (GUID) si el endpoint lo sugiere.
-4. Adjunta body JSON si aplica (no en GET/HEAD).
-5. `HttpClient` nombrado `DrrApi` → `SendAsync`.
-6. Lee status, content-type y cuerpo completo.
-7. Registra en `IActivityLog` (Info/Warn/Error según caso).
-
-**Resultado:** `DrrApiOperationResult` con `Ok`, `HttpStatus`, `FullResponseBody`, `UserMessage`, etc.
-
-Los servicios tipados (`EmpresaApiService`) usan `SendAndDeserializeAsync<T>` para convertir el JSON a `ApiResult<T>`.
+Si falta token → `DrrApiClient` **no llama** a la red; devuelve mensaje claro.
 
 ---
 
-## 7. Catálogo Swagger — `SwaggerCatalogService.cs`
+## 7. Cliente HTTP y modos Bearer
 
-- Descarga **una vez** `wwwroot/swagger/v1/swagger.json` (mismo origen que el WASM).
-- Parsea `paths` → lista de `SwaggerOperationInfo` (método, ruta, tag, parámetros, body, modo auth).
-- Cache en memoria (`_cache`) para no reparsear.
-- `GetSchemaExampleJsonAsync` genera JSON de ejemplo desde `components/schemas` para rellenar el textarea del explorador.
+### `DrrApiClient.SendInternalAsync` — algoritmo
 
----
+```
+1. Armar path + query (QueryStringBuilder: omitir vacíos y "null")
+2. Si AuthMode != None:
+     - manualBearer del explorador OR GetBearerAsync()
+     - si falla → return error sin HTTP
+3. Si UseIdempotencyKey → header Idempotency-Key: GUID
+4. Si hay body y no GET/HEAD → StringContent JSON
+5. HttpClient "DrrApi".SendAsync
+6. Leer status, reason, content-type, body completo
+7. ActivityLog Info/Warn/Error
+8. return DrrApiOperationResult
+```
 
-## 8. Explorador de operaciones — `ApiOperationsExplorer.razor`
+### `DrrApiOperationResult`
 
-Layout de dos columnas dentro del modal:
+Campos usados en UI: `Ok`, `HttpStatus`, `FullResponseBody`, `ResponseSnippet`, `UserMessage`, `ResponseContentType`, `ResponseReasonPhrase`.
 
-**Izquierda:** filtro texto + filtro tag + lista de endpoints con `HttpMethodBadge` coloreado.
+### Servicios tipados
 
-**Derecha (si hay endpoint seleccionado):**
-
-1. Resumen del endpoint.
-2. `<details>` Bearer manual opcional (`DrrSecretInput`).
-3. Grid de parámetros query (valores solo si el usuario escribe algo usable).
-4. Textarea body JSON (plantilla desde schema).
-5. Botones Ejecutar / Ejemplo JSON.
-6. Zona fija inferior: **`DrrApiResponsePanel`**.
-
-**`ExecuteAsync`:**
-
-- Construye `DrrApiCall` (método, path, query, body, `AuthMode`).
-- Si hay Bearer manual no vacío → `SendAsync(call, manualBearer)`; si no → cookies automáticas.
+`EmpresaApiService` / `ProductoApiService` → `DrrApiCallFactory.Get(...)` → `SendAndDeserializeAsync<T>`.
 
 ---
 
-## 9. Panel de respuesta — `DrrApiResponsePanel.razor`
+## 8. Catálogo OpenAPI (Swagger)
 
-Componente colapsable para cualquier `DrrApiOperationResult`.
+### `SwaggerCatalogService.cs`
 
-**Encabezado (siempre visible):**
+1. GET `swagger/v1/swagger.json` desde origen WASM (cache `_document`).
+2. Recorre `paths` × verbos HTTP → `SwaggerOperationInfo`.
+3. Ordena por Tag, Path, Method.
+4. `GetSchemaExampleJsonAsync` — genera JSON ejemplo desde `components/schemas`.
 
-- Chevron expandir/colapsar.
-- Título de sección.
-- Badge HTTP (200, 404, etc.).
-- **Si está colapsado y hay contenido:** iconos minimalistas (ojo = previsualizar, clipboard = copiar, tabla = grilla). Los clics **no** propagan al toggle gracias a `@onclick:stopPropagation`.
-- Texto “Mostrar/Ocultar” en pantallas medianas+.
+### `SwaggerOperationInfo`
 
-**Cuerpo expandido:**
+Propiedades clave: `Tag`, `Method`, `Path`, `Parameters`, `HasRequestBody`, `AuthMode`, `RelativePath`, `DisplayKey`.
 
-- Vista previa truncada del JSON (600 caracteres).
-- Botones completos con texto: Previsualizar, Copiar respuesta, Ver en grilla (`ShowGridButton`).
-
-**Modales hijos:**
-
-- `JsonResponsePreviewModal` — JSON indentado en modal grande.
-- `JsonDataGridModal` — tabla (solo si `ShowGridButton` true, p. ej. explorador).
-
-**Utilidades:** `ApiResponseTextFormatter` — prettify JSON, armar texto para portapapeles (`drrCopyToClipboard` en JS).
-
-Al llegar una **respuesta nueva**, se resetea la clave interna y el panel vuelve a expandirse si `DefaultExpanded` es true.
+El **AuthMode** se infiere en el parseo (seguridad Swagger).
 
 ---
 
-## 10. Grilla JSON — pipeline de datos
+## 9. Explorador de operaciones
 
-### 10.1 Apertura — `JsonDataGridModal.razor`
+### `ApiOperationsExplorer.razor` — layout
 
-1. Recibe `JsonBody` (cuerpo completo de la respuesta).
-2. `JsonTabularDataParser.TryParse` busca un **array de objetos** en propiedades típicas (`data`, `items`, `results`, …) o en la raíz.
-3. Construye `TabularDataSet`: columnas, filas, metadato `IsComplex` por columna.
+```
+┌─────────────────┬──────────────────────────────┐
+│ [Filtrar ▼]     │  GET /Producto               │
+│  buscar | tag   │  Parámetros consulta [▼]     │
+│─────────────────│  Bearer manual <details>     │
+│ lista endpoints │  body JSON (si POST)         │
+│ (scroll)        │  [Ejecutar]                  │
+│                 │──────────────────────────────│
+│                 │  Respuesta API [panel]       │
+└─────────────────┴──────────────────────────────┘
+```
 
-### 10.2 Formato de celdas — `JsonGridCellFormatter.cs`
+### Filtros (colapsable)
 
-- Valores escalares → texto directo.
-- Arrays/objetos → **resumen** legible en celda (ej. `3 ítems: campo1=valor | …`), no JSON crudo.
-- Tooltip con detalle ampliado.
+- `_filterText` — busca en path, method, summary.
+- `_selectedTag` — filtra por tag OpenAPI.
 
-### 10.3 Columnas por defecto
+### Selección por defecto — `ApplyDefaultProductoSelectionAsync`
 
-- Orden preferido: id, código, nombre, precios, etc.
-- Columnas **complejas** ocultas al inicio; el usuario las activa en el picker.
+1. Tag `Producto` (case insensitive).
+2. Operación `GET` + path `/Producto`.
+3. `SelectOperationAsync` — limpia params, carga ejemplo body si aplica.
 
-### 10.4 Interacción en grilla
+### Parámetros de consulta (colapsable)
 
-- **Paginación:** 50 filas por página.
-- **Redimensionar:** pointer en borde derecho del `<th>`.
-- **Reordenar:** drag en encabezado.
-- **Columnas:** abre `JsonGridColumnPickerModal` (checkboxes + drag en lista).
+- Todos los parámetros con `In != "path"` (query, header en swagger, etc.).
+- Título: “Parámetro de consulta” o “Parámetros de consulta (N filtros)”.
+- `@key="_selected.DisplayKey"` — al cambiar endpoint, nueva sección expandida.
 
-### 10.5 Persistencia — `JsonGridLayoutStore` + `drrJsonGrid.js`
+### `ExecuteAsync`
 
-Clave en `localStorage` derivada del título/contexto de la grilla.
-
-Se guarda:
-
-- Orden de columnas
-- Anchos en píxeles
-- Visibilidad por columna
-
-**Cuándo se guarda:**
-
-- Al cerrar el modal de columnas (botón Listo, X o backdrop) con `AutoSave: true`.
-- Al cerrar la grilla principal (`OnGridModalCloseAsync`).
-
-Al reabrir, `LoadAsync` restaura preferencias antes de pintar.
+- Arma `DrrApiCall` con query solo de valores “usables”.
+- Bearer manual opcional.
+- Scroll a respuesta vía `drrScrollIntoView`.
 
 ---
 
-## 11. Modales y estado compartido
+## 10. Panel de respuesta HTTP
+
+### `DrrApiResponsePanel.razor`
+
+**Parámetros:**
+
+- `Result` — `DrrApiOperationResult`.
+- `ShowGridButton` — false en login, true en explorador.
+- `SectionTitle`, `DefaultExpanded`.
+
+**Encabezado (siempre):**
+
+- Toggle expandir.
+- Badge HTTP.
+- **Colapsado + hay contenido:** botones icono (previsualizar, copiar, grilla).
+- `@onclick:stopPropagation` en acciones.
+
+**Expandido:**
+
+- Preview JSON truncado (600 chars).
+- Botones con texto completo.
+
+**Hijos:**
+
+- `JsonResponsePreviewModal` — body indentado.
+- `JsonDataGridModal` — si `ShowGridButton`.
+
+**Nueva respuesta:** resetea `_lastResultKey` → vuelve a expandir si `DefaultExpanded`.
+
+### `ApiResponseTextFormatter`
+
+- `PrettifyBody` — JSON indentado.
+- `FormatDump` — texto para portapapeles (status + body).
+- `ToDrrApiResult` — convierte `AuthOperationResult` → `DrrApiOperationResult`.
+
+---
+
+## 11. Grilla JSON tabular
+
+### Pipeline de datos
+
+```
+FullResponseBody (string JSON)
+    → JsonTabularDataParser.TryParse
+    → TabularDataSet (columnas, filas, IsComplex)
+    → JsonDataGridModal renderiza tabla
+    → JsonGridCellFormatter por celda
+```
+
+### `JsonTabularDataParser`
+
+- Busca array en: `data`, `Data`, `items`, `results`, … o raíz.
+- Columnas ordenadas con preferencia: id, codigo, nombre, precios, …
+- `TabularColumnMeta.IsComplex` — objetos/arrays.
+
+### `JsonGridCellFormatter`
+
+- Escalar → texto.
+- Complejo → resumen “N ítems: campo=valor | …”.
+- Tooltip con más detalle.
+
+### `JsonDataGridModal.razor`
+
+- Modal fullscreen (`DrrModal`).
+- Paginación 50 filas.
+- Drag columnas en `<th>`, resize en borde.
+- Botón **Columnas** → `JsonGridColumnPickerModal`.
+- `OnGridModalCloseAsync` → `SaveLayoutAsync`.
+
+### `JsonGridColumnPickerModal.razor`
+
+- Modal flotante (backdrop propio).
+- Checkboxes visibilidad, drag orden en lista.
+- Cambios en vivo con `AutoSave: false`.
+- **Cerrar (Listo / X / backdrop):** `AutoSave: true` + `OnClose`.
+- Registrado en `ModalEscapeStack` (Escape cierra picker antes que grilla).
+
+### `JsonGridLayoutStore` + `drrJsonGrid.js`
+
+Persiste en `localStorage`: orden, anchos, visibilidad por `gridKey`.
+
+---
+
+## 12. Modales y tecla Escape
+
+### Problema
+
+Blazor WASM **no soporta** `@onkeydown:window` en esta versión (provoca error de atributo inválido).
+
+### Solución
+
+1. **`ModalEscapeStack`** (C# scoped) — lista LIFO de `(Guid, Func<Task> close)`.
+2. **`drrModalEscape.js`** — `document.addEventListener('keydown', …)` en fase capture; si `Escape` → `dotNetRef.invokeMethodAsync('OnEscapeKey')`.
+3. **`ModalEscapeHost`** en `MainLayout` — registra el callback una vez al primer render.
+4. **`DrrModal`** y **`JsonGridColumnPickerModal`** — al abrir `Register`, al cerrar `Unregister`.
+
+**Comportamiento anidado:** grilla abierta + picker abierto → Escape cierra picker; segundo Escape cierra grilla; tercero cierra explorador.
 
 ### `DrrModal.razor`
 
-Modal Bootstrap controlado por `IsOpen` / `OnClose`:
-
-- Backdrop opcional cierra.
-- Muestra **Empresa activa** bajo el título si `ActiveCompanyState` tiene nombre.
-- Se suscribe a `CompanyState.Changed` para refrescar si cambia el nombre.
-
-Usado en: explorador de operaciones, grilla JSON, preview JSON.
-
-### `ActiveCompanyState.cs`
-
-Servicio scoped con `DisplayName` y evento `Changed`. Puente entre login (parseo JSON) y toda la UI que debe mostrar la empresa.
+- Parámetros: `IsOpen`, `Title`, `OnClose`, `SizeClass`, clases CSS, `CloseOnBackdrop`, `CloseOnEscape`.
+- Muestra empresa activa si `ActiveCompanyState.DisplayName` existe.
+- Backdrop click → `OnClose` si `CloseOnBackdrop`.
 
 ---
 
-## 12. Componente `DrrSecretInput.razor`
+## 13. Secciones colapsables
 
-Input reutilizable para secretos:
+### `DrrCollapsibleSection.razor`
 
-- `Value` / `ValueChanged` con `@bind-Value:event="oninput"`.
-- Parámetros: `Placeholder`, `Autocomplete`, `Disabled`, `InputClass`, `WrapperClass`.
-- Botón ojo alterna tipo `password` ↔ `text`.
+| Parámetro | Uso |
+|-----------|-----|
+| `Title` | Texto cabecera |
+| `ChildContent` | Cuerpo al expandir |
+| `HeaderActions` | Botones en cabecera (ej. cerrar sesión) |
+| `DefaultExpanded` | Estado inicial (solo en `OnInitialized`) |
+| `WrapperClass`, `HeaderClass`, `BodyClass` | Estilos |
 
-Usado en login y Bearer manual del explorador.
+**Toggle:** botón con chevron `bi-chevron-down` / `bi-chevron-right`.
+
+**Usos:**
+
+- Login developer / user.
+- Filtros del explorador.
+- Parámetros query del endpoint seleccionado.
 
 ---
 
-## 13. Registro de actividad — `ActivityLogService`
+## 14. Campos secretos (DrrSecretInput)
 
-- Almacena entradas en memoria y opcionalmente en almacenamiento del navegador (IndexedDB o similar según implementación).
-- Categorías por operación (`Auth.TokenDeveloper`, `Explorer.GET.Producto`, …).
-- **Nunca** debe loguear tokens en claro (convención en comentarios de `IActivityLog`).
-- Página `/actividad` lista y permite limpiar.
+### Implementación
+
+- `<input>` nativo con `type` password o text según `_revealed`.
+- `@oninput` → **solo** `ValueChanged.InvokeAsync` (nunca asignar `Value` dentro del hijo: rompe Blazor).
+- Padre usa `@bind-Value` **sin** `@bind-Value:event="oninput"` (en componentes custom `oninput` no es parámetro válido).
+
+### Dónde se usa
+
+- Company token, contraseñas login.
+- Bearer manual en explorador.
 
 ---
 
-## 14. JavaScript de apoyo (`wwwroot/js`)
+## 15. Registro de actividad (sin enlace en UI)
+
+### `ActivityLogService`
+
+- Clave localStorage: `drr_webapi_activity_log`.
+- Máximo 500 entradas.
+- Categorías: `Auth.*`, `Explorer.*`, `Api.*`, etc.
+- **No escribe tokens** en claro (convención).
+
+### `Pages/Actividad.razor`
+
+- Ruta `/actividad` sigue funcionando si se escribe la URL.
+- **Se quitó** el enlace “Registro de actividad” de `Home.razor`.
+
+---
+
+## 16. Infrastructure y modelos
+
+### Infrastructure/
 
 | Archivo | Función |
 |---------|---------|
-| `drrAuthCookies.js` | get/set/remove cookies con troceo Base64 |
-| `drrJsonGrid.js` | loadLayout / saveLayout en localStorage |
-| (en `index.html`) | `drrCopyToClipboard` para copiar respuestas |
+| `JsonTabularDataParser.cs` | JSON → tabla |
+| `JsonGridCellFormatter.cs` | Celda → texto + tooltip |
+| `ApiResponseTextFormatter.cs` | Dump, prettify, conversión auth |
+| `AuthResponseJsonParser.cs` | Nombre empresa del JSON login |
+| `QueryStringBuilder.cs` | Dictionary → query string |
 
-Blazor llama estas funciones con `IJSRuntime.InvokeVoidAsync` / `InvokeAsync`.
+### Models/ destacados
+
+| Tipo | Uso |
+|------|-----|
+| `LoginSessionSnapshot` | Snapshot cookies |
+| `DrrApiCall` | Una llamada HTTP |
+| `DrrApiOperationResult` | Resultado crudo |
+| `AuthOperationResult` | Resultado login |
+| `TabularDataSet`, `TabularCellValue` | Grilla |
+| `JsonGridLayoutPreferences` | Persistencia columnas |
+| `JsonGridColumnPickerResult` | Resultado picker (orden, visibilidad, AutoSave) |
 
 ---
 
-## 15. Diagrama: ejecutar un endpoint desde el explorador
+## 17. JavaScript y persistencia en el navegador
+
+| Archivo / global | Función |
+|------------------|---------|
+| `drrAuthCookies.js` | Cookies troceadas |
+| `drrJsonGrid.js` | `loadLayout` / `saveLayout` |
+| `drrModalEscape.js` | Escape → .NET |
+| `drrCopyToClipboard` | Portapapeles respuestas |
+| `drrScrollIntoView` | Scroll a panel respuesta |
+| `ActivityLogService` | `localStorage` log |
+| `JsonGridLayoutStore` | `localStorage` layout grilla |
+
+---
+
+## 18. Estilos CSS
+
+Archivo: `wwwroot/css/app.css`. Prefijo **`api-`**.
+
+| Clase | Uso |
+|-------|-----|
+| `api-method-get/post/...` | Colores Swagger |
+| `api-explorer-*` | Modal explorador fullscreen |
+| `api-response-panel-*` | Panel respuesta + acciones compactas |
+| `api-collapsible-*` | Secciones colapsables |
+| `api-json-grid-*` | Tabla, resize, paginación |
+| `api-column-picker-*` | Modal columnas |
+| `api-secret-toggle` | Botón ojo |
+| `api-company-banner` | Banner empresa |
+| `api-modal-company` | Empresa en modal |
+
+---
+
+## 19. Diagramas de secuencia
+
+### Login completo
+
+```mermaid
+sequenceDiagram
+    participant U as Usuario
+    participant H as Home + DrrAuthPanel
+    participant A as DrrAuthService
+    participant API as API DRR
+    participant C as AuthCookieSessionStore
+    participant Co as ActiveCompanyState
+
+    U->>H: Obtener DeveloperToken
+    H->>A: RequestDeveloperTokenAsync(company, user, pwd)
+    A->>API: POST Auth/TokenDeveloper
+    API-->>A: JSON + DeveloperToken
+    A-->>H: AuthOperationResult
+    H->>C: SaveAsync (cookies)
+    H->>Co: SetDisplayName (si JSON trae company)
+    U->>H: Obtener UserToken
+    H->>A: RequestUserTokenAsync(dev, user, pwd)
+    A->>API: POST Auth/TokenUser
+    API-->>H: UserToken
+    H->>C: SaveAsync
+    Note over H: IsFullyAuthenticated = true
+```
+
+### Ejecutar GET /Producto en explorador
 
 ```mermaid
 sequenceDiagram
     participant U as Usuario
     participant E as ApiOperationsExplorer
+    participant Cat as SwaggerCatalogService
     participant C as DrrApiClient
     participant B as DrrBearerTokenProvider
-    participant S as Cookies/Session
     participant API as API DRR
 
-    U->>E: Ejecutar
-    E->>E: Armar DrrApiCall (query, body, AuthMode)
-    alt Bearer manual vacío
-        C->>B: GetBearerAsync(AuthMode)
-        B->>S: LoadAsync tokens
-        S-->>B: Developer + User
-        B-->>C: Bearer compuesto
-    else Bearer manual escrito
-        C->>C: Usar texto del input
-    end
-    C->>API: HTTP request
-    API-->>C: Status + JSON body
+    U->>E: Abrir modal operaciones
+    E->>Cat: GetOperationsAsync (cache)
+    E->>E: ApplyDefaultProductoSelectionAsync
+    U->>E: Ejecutar (query opcional)
+    E->>C: SendAsync(DrrApiCall)
+    C->>B: GetBearerAsync(DeveloperUser)
+    B-->>C: dev.user
+    C->>API: GET /Producto?...
+    API-->>C: JSON lista productos
     C-->>E: DrrApiOperationResult
-    E->>E: DrrApiResponsePanel muestra resultado
-    U->>E: Ver en grilla (opcional)
-    E->>E: JsonTabularDataParser + JsonDataGridModal
+    E->>E: DrrApiResponsePanel
+    U->>E: Ver en grilla
+    E->>E: JsonTabularDataParser → JsonDataGridModal
 ```
 
----
-
-## 16. Diagrama: login y sesión
+### Escape con modales anidados
 
 ```mermaid
 sequenceDiagram
     participant U as Usuario
-    participant P as DrrAuthPanel
-    participant A as DrrAuthService
-    participant API as API DRR Auth
-    participant Store as AuthCookieSessionStore
-    participant Co as ActiveCompanyState
+    participant JS as drrModalEscape.js
+    participant H as ModalEscapeHost
+    participant S as ModalEscapeStack
+    participant P as JsonGridColumnPickerModal
+    participant G as JsonDataGridModal
 
-    U->>P: Obtener DeveloperToken
-    P->>A: RequestDeveloperTokenAsync
-    A->>API: POST TokenDeveloper + Bearer company
-    API-->>A: JSON con token
-    A-->>P: AuthOperationResult
-    P->>Store: SaveAsync snapshot
-    P->>Co: SetDisplayName si hay company en JSON
-    U->>P: Obtener UserToken
-    P->>A: RequestUserTokenAsync
-    A->>API: POST TokenUser + Bearer developer
-    API-->>P: UserToken
-    P->>Store: SaveAsync
-    Note over P: IsFullyAuthenticated = true
+    Note over G,P: Grilla abierta, picker abierto
+    U->>JS: Tecla Escape
+    JS->>H: OnEscapeKey()
+    H->>S: TryCloseTopAsync()
+    S->>P: CloseAsync (top)
+    U->>JS: Escape otra vez
+    S->>G: OnGridModalCloseAsync
 ```
 
 ---
 
-## 17. Servicios tipados (uso opcional)
+## 20. Guion sugerido para video (10–15 min)
 
-`DrrApiCallFactory` arma llamadas GET con query desde objetos request (`EmpresaRequest`, `ProductoRequest`).
+| Min | Tema | Archivos / conceptos a mostrar |
+|-----|------|--------------------------------|
+| 0:00 | Qué es el proyecto | `DOCUMENTACION.md`, demo en `/` |
+| 1:00 | WASM vs API Azure | `Program.cs` HttpClient `DrrApi` |
+| 2:00 | Pantalla Home | `Home.razor`, banner empresa |
+| 3:00 | Login colapsable + secretos | `DrrAuthPanel`, `DrrCollapsibleSection`, `DrrSecretInput` |
+| 4:30 | Cookies y sesión | `AuthCookieSessionStore`, `drrAuthCookies.js` |
+| 5:30 | Auth HTTP | `DrrAuthService`, Swagger Auth paths |
+| 6:30 | Abrir explorador | `DrrModal`, default GET /Producto |
+| 8:00 | Ejecutar y respuesta | `ApiOperationsExplorer`, `DrrApiResponsePanel` |
+| 9:00 | Grilla JSON | `JsonTabularDataParser`, `JsonDataGridModal`, columnas |
+| 10:30 | Escape y modales | `ModalEscapeStack`, `drrModalEscape.js` |
+| 11:30 | Bearer y DrrApiClient | `DrrBearerTokenProvider`, `DrrApiClient` |
+| 12:30 | Swagger embebido | `swagger.json`, `SwaggerCatalogService` |
+| 13:30 | Mantenimiento | Actualizar swagger, `app.css`, servicios tipados |
+| 14:30 | Cierre | Mapa de carpetas sección 2 |
 
-`EmpresaApiService` / `ProductoApiService` encapsulan rutas concretas; la página `/api-tipadas` las prueba sin pasar por el explorador visual.
-
-Misma tubería HTTP que el explorador → mismos tokens y mismo logging.
-
----
-
-## 18. Estilos (`wwwroot/css/app.css`)
-
-Convenciones CSS con prefijo `api-`:
-
-- `api-method-get`, `api-method-post`, … — colores Swagger en badges.
-- `api-explorer-*` — layout fullscreen del modal explorador.
-- `api-response-panel-*` — panel colapsable y botones compactos en barra.
-- `api-json-grid-*` — tabla, resize, paginación.
-- `api-column-picker-*` — modal flotante de columnas.
-- `api-secret-toggle` — botón ojo en inputs secretos.
-
----
-
-## 19. Configuración y despliegue
-
-- **`wwwroot/appsettings.json`:** `DrrApi.BaseUrl` — URL base de la API.
-- **CORS:** el WASM llama a otro origen (Azure); el servidor DRR debe permitir el origen donde se hospeda el cliente, o usar un proxy reverso en el mismo dominio.
-- **Swagger:** actualizar `wwwroot/swagger/v1/swagger.json` cuando la API cambie; reiniciar/recargar la app para que `SwaggerCatalogService` recargue (cache en memoria hasta refresh de página).
+**Tips para Notebook LM:** subir este archivo + `DOCUMENTACION.md` + opcionalmente `Program.cs`, `Home.razor`, `DrrAuthPanel.razor`, `ApiOperationsExplorer.razor`, `DrrApiClient.cs`.
 
 ---
 
-## 20. Resumen en una frase por capa
+## 21. Índice alfabético de archivos
 
-| Capa | Una frase |
-|------|-----------|
-| **UI (Razor)** | Pantallas y modales; no hacen HTTP directo salvo inyección de servicios. |
-| **Servicios** | Auth, cliente HTTP, catálogo, cookies, layout grilla, estado empresa. |
-| **Infrastructure** | Funciones puras: JSON → tabla, formateo, query string, parseo auth. |
-| **Models** | Contratos de datos entre capas. |
-| **JS** | Cookies largas, localStorage de grilla, portapapeles. |
-| **API DRR** | Fuente de verdad de negocio; autenticación Bearer según Swagger. |
+| Archivo | Una línea |
+|---------|-----------|
+| `ApiOperationsExplorer.razor` | UI explorador Swagger |
+| `ApiResponseTextFormatter.cs` | Formato respuestas y clipboard |
+| `App.razor` | Router |
+| `AuthCookieSessionStore.cs` | Persistencia tokens en cookies |
+| `AuthResponseJsonParser.cs` | Nombre empresa desde JSON |
+| `ActivityLogService.cs` | Log en localStorage |
+| `ActiveCompanyState.cs` | Estado UI nombre empresa |
+| `DrrApiClient.cs` | Cliente HTTP central |
+| `DrrApiCall.cs` | Modelo de una llamada |
+| `DrrApiCallFactory.cs` | Factory GET tipados |
+| `DrrAuthPanel.razor` | UI login |
+| `DrrAuthService.cs` | HTTP login |
+| `DrrBearerTokenProvider.cs` | Resolución Bearer |
+| `DrrCollapsibleSection.razor` | UI colapsable genérica |
+| `DrrApiResponsePanel.razor` | UI respuesta HTTP |
+| `DrrModal.razor` | Modal reutilizable |
+| `DrrSecretInput.razor` | Input con ojo |
+| `drrAuthCookies.js` | Cookies troceadas |
+| `drrJsonGrid.js` | Layout grilla localStorage |
+| `drrModalEscape.js` | Tecla Escape |
+| `EmpresaApiService.cs` | API empresa tipada |
+| `Home.razor` | Página principal |
+| `HttpMethodBadge.razor` | Badge método HTTP |
+| `JsonDataGridModal.razor` | Modal grilla |
+| `JsonGridCellFormatter.cs` | Formato celdas |
+| `JsonGridColumnPickerModal.razor` | Picker columnas |
+| `JsonGridLayoutStore.cs` | Persistencia layout |
+| `JsonResponsePreviewModal.razor` | Preview JSON |
+| `JsonTabularDataParser.cs` | JSON → filas/columnas |
+| `MainLayout.razor` | Layout + Escape host |
+| `ModalEscapeHost.razor` | Bridge Escape JS |
+| `ModalEscapeStack.cs` | Pila cierre modales |
+| `ProductoApiService.cs` | API producto tipada |
+| `Program.cs` | DI y arranque |
+| `QueryStringBuilder.cs` | Query string |
+| `SwaggerCatalogService.cs` | Parser OpenAPI |
+| `TokenResponseReader.cs` | Lee token del JSON |
+| `wwwroot/appsettings.json` | BaseUrl |
+| `wwwroot/swagger/v1/swagger.json` | Catálogo API |
+| `wwwroot/css/app.css` | Estilos |
 
 ---
 
-## 21. Archivos clave (checklist para el video)
-
-1. `Program.cs` — ensamblado de la app.
-2. `Pages/Home.razor` — flujo usuario principal.
-3. `Components/DrrAuthPanel.razor` — login.
-4. `Components/DrrSecretInput.razor` — campos con ojo.
-5. `Services/DrrAuthService.cs` + `AuthCookieSessionStore.cs` — tokens.
-6. `Services/DrrApiClient.cs` + `DrrBearerTokenProvider.cs` — llamadas API.
-7. `Components/ApiOperationsExplorer.razor` — explorador.
-8. `Components/DrrApiResponsePanel.razor` — respuestas colapsables con acciones.
-9. `Infrastructure/JsonTabularDataParser.cs` + `JsonDataGridModal.razor` — grilla.
-10. `Components/JsonGridColumnPickerModal.razor` — configuración columnas.
-11. `wwwroot/js/drrAuthCookies.js` + `drrJsonGrid.js` — persistencia navegador.
-12. `DOCUMENTACION.md` — guía de usuario / mantenimiento corta.
-
----
-
-*Última revisión alineada con: panel de respuesta colapsable con acciones, `DrrSecretInput`, guardado de layout al cerrar modales de grilla/columnas.*
+*Documento alineado al código actual: .NET 10, secciones colapsables, Escape por JS, sin enlace a actividad en Home, Producto por defecto en explorador, `DrrSecretInput` sin bind:event oninput en el padre.*
